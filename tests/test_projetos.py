@@ -12,8 +12,10 @@ import sys
 import tempfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
+# dados de Brasília (Gdb, Edital) ficam fora do repositório: Plataforma_qgis\Brasilia
+DADOS = os.environ.get("APP_QGIS_DADOS") or os.path.join(AQUI, "..", "..", "..", "Brasilia")
 PLUGIN = os.path.join(AQUI, "..", "src", "qgis_ia")
-GDB = os.path.join(AQUI, "..", "Gdb")
+GDB = os.path.join(DADOS, "Gdb")
 sys.path.insert(0, PLUGIN)
 sys.path.insert(0, os.path.join(PLUGIN, "actions"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -200,12 +202,12 @@ try:
     from planos import documentos as DOC, ocr as OCR
     check(OCR.separar("=== PÁGINA 2 ===\nabc\n=== PAGINA 5 ===\ndef") == {2: "abc", 5: "def"},
           "separar páginas")
-    anexo_p = [f for f in os.listdir(os.path.join(AQUI, "..", "Edital"))
-               if "Anexo-P" in f] if os.path.isdir(os.path.join(AQUI, "..", "Edital")) else []
+    anexo_p = [f for f in os.listdir(os.path.join(DADOS, "Edital"))
+               if "Anexo-P" in f] if os.path.isdir(os.path.join(DADOS, "Edital")) else []
     if anexo_p:
         esc = os.path.join(tmp, "escaneado")
         os.makedirs(esc)
-        shutil.copy(os.path.join(AQUI, "..", "Edital", anexo_p[0]), os.path.join(esc, "AnexoP.pdf"))
+        shutil.copy(os.path.join(DADOS, "Edital", anexo_p[0]), os.path.join(esc, "AnexoP.pdf"))
         shutil.copy(os.path.join(so_edital, "Edital.txt"), esc)
         pedidos = []
 
