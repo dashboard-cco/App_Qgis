@@ -575,7 +575,7 @@ try:
           f"centro diário com o turno noturno: {[(c_['codigo'], c_['nomes']) for c_ in cen]}")
     nomes_b = [b_["nome"] for b_ in TT.bairros]
     check(all(nomes_b[TT.segs[i]["bairro"]] in c_["nomes"] for c_ in cs for i in c_["idx"]),
-          "cada circuito fica dentro dos seus bairros")
+          "a lista de bairros do circuito tem os bairros das suas ruas")
     check(abs(sum(c_["km"] for c_ in cs) - 84.0) < 0.6, f"todas as ruas, sem a rodovia: "
           f"{sum(c_['km'] for c_ in cs):.1f}")
     ok_seq = cobre = True
@@ -621,7 +621,20 @@ try:
     check(fora < 0.02 * tot_b, f"divisas dos circuitos seguem as vias: {fora:.0f} de {tot_b:.0f} m fora")
     gsz = os.path.join(sz, "mapa.gpkg")
     CT._gpkg_generico(gsz, 31983)
-    n_it = sum(len(c_["itinerario"]) for r_ in rs.values() for c_ in r_["circuitos"])
+    n_it = sum(len(c_.get("itinerario_mapa") or c_["itinerario"])
+               for r_ in rs.values() for c_ in r_["circuitos"])
+    # circuito num pedaço só; no mapa, cada via uma vez por circuito
+    check(all(c_["geom"] is None or c_["geom"].geom_type == "Polygon"
+              for r_ in rs.values() for c_ in r_["circuitos"]),
+          "circuitos sem pedaços soltos")
+    from roteirizacao import passos_unicos as _pu
+    rep = 0
+    for r_ in rs.values():
+        for c_ in r_["circuitos"]:
+            sg = [p_[0] for p_ in _pu(c_["rota"]["passos"])]
+            rep += len(sg) - len(set(sg))
+            check(not (set(c_["idx"]) - set(sg)), "toda via de serviço aparece no mapa")
+    check(rep == 0, f"mapa sem via repetida ({rep})")
     n_c = len(cs) + len(cv)
     check(SZ.gravar(gsz, ps, rs) == n_c and SZ.gravar(gsz, ps, rs) == n_c, "grava e regrava")
     dg = _ogr.Open(gsz)
@@ -631,7 +644,9 @@ try:
     xl = SZ.planilha(os.path.join(sz, "circuitos.xlsx"), rs)
     wbx = load_workbook(xl)
     check(wbx.sheetnames == ["Dimensionamento", "Circuitos", "Itinerários"]
-          and wbx["Itinerários"].max_row == n_it + 1, "planilha de circuitos e itinerários")
+          and wbx["Itinerários"].max_row == 1 + sum(   # a planilha tem a sequência completa
+              len(c_["itinerario"]) for r_ in rs.values() for c_ in r_["circuitos"]),
+          "planilha de circuitos e itinerários")
 
     # ------------------------------------------------------------ tratamento das vias do OSM
     import base_dados as BDX

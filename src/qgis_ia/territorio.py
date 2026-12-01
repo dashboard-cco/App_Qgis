@@ -101,7 +101,17 @@ def segmentar(caminho_vias, epsg=None):
                                      "mao_unica": int(at.get("mao_unica") or 0),
                                      "u": _chave(atual[0]), "v": _chave(atual[-1])})
                 atual = [cs[i]]
-    return segs
+    # trecho repetido (duas vias do OSM que dividem um pedaço): fica um só, o com nome
+    segs.sort(key=lambda s: 0 if s["nome"] else 1)
+    vistos, unicos = set(), []
+    for s in segs:
+        a = tuple(_chave(c) for c in s["geom"].coords)
+        k = min(a, a[::-1])
+        if k in vistos:
+            continue
+        vistos.add(k)
+        unicos.append(s)
+    return unicos
 
 
 # ------------------------------------------------------------------ setores e bairros

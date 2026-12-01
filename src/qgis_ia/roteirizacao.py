@@ -132,7 +132,9 @@ def rota(rede, idx, inicio=None, a_pe=False):
         junto = next(c for c in resto if fim in c)
         principal |= junto | set(achou)
         resto.remove(junto)
-    if resto:                        # ilhas: só o pedaço principal é percorrido
+    ilhas = []
+    if resto:                        # ilhas (sem ligação na malha): percorridas à parte
+        ilhas = [R.subgraph(c).copy() for c in resto]
         R = R.subgraph(principal).copy()
 
     # 2) nós ímpares → emparelhar e repetir o caminho mais curto
@@ -152,6 +154,18 @@ def rota(rede, idx, inicio=None, a_pe=False):
     else:
         ini = nos[0]
     passos = _euler(R, ini, segs, a_pe)
+    for k, I in enumerate(ilhas):
+        Gi = rede.sub(list(I.nodes), margem=50.0)
+        for a, b in _emparelhar(Gi, sorted(n for n, g in I.degree() if g % 2)):
+            try:
+                c = nx.dijkstra_path(I, a, b, weight=lambda u, v, d: segs[next(iter(d.values()))["seg"]]["geom"].length)
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                c = None
+            if c:
+                for x, y in zip(c[:-1], c[1:]):
+                    sg = min((d["seg"] for d in I[x][y].values()), key=lambda s: segs[s]["geom"].length)
+                    I.add_edge(x, y, key=("i", k, len(I.edges)), seg=sg, servico=False)
+        passos += _euler(I, next(iter(I.nodes)), segs, a_pe)
     km_s = sum(segs[p[0]]["km"] for p in passos if p[3])
     km_d = sum(segs[p[0]]["km"] for p in passos if not p[3])
     contra = 0.0 if a_pe else sum(segs[p[0]]["km"] for p in passos
@@ -200,6 +214,21 @@ def geometria_passo(segs, passo):
     sg, de, _, _ = passo
     g = segs[sg]["geom"]
     return g if segs[sg]["u"] == de else LineString(list(g.coords)[::-1])
+
+
+def passos_unicos(passos, so_servico=True):
+    """Cada via uma vez só (para o mapa), na ordem da 1ª passagem com serviço. Com
+    so_servico=False, as vias só de deslocamento entram na 1ª vez em que são percorridas.
+    O mapa usa só o serviço: cada via é de um circuito só, então não há linha em cima de
+    linha, nem dentro do circuito nem entre circuitos (o deslocamento fica na planilha)."""
+    servidas = {p[0] for p in passos if p[3]}
+    vistos, out = set(), []
+    for p in passos:
+        if p[0] in vistos or (not p[3] and (so_servico or p[0] in servidas)):
+            continue
+        vistos.add(p[0])
+        out.append(p)
+    return out
 
 
 def itinerario(segs, passos, duplas=0):

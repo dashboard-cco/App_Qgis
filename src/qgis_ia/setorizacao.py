@@ -391,7 +391,8 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
         grupos = plano["grupos_sel"]
     for g in grupos:
         if tipo == "coleta":
-            g["need"] = max(g["km"] / cap_km, g["t_dia"] * acumulo(g["freq"], ds) / cap_t)
+            # nº de circuitos pelo peso (t por coleta); km só sem a geração do edital
+            g["need"] = g["t_dia"] * acumulo(g["freq"], ds) / cap_t if t_dia else g["km"] / cap_km
         else:
             g["need"] = g["km"] / cap_km
 
@@ -623,6 +624,7 @@ def dividir(T, plano):
     carga, pop, t_dia, ds = plano["carga"], plano["pop"], plano["t_dia"], plano["dias_semana"]
     area_mun = T.limite
     circuitos = []
+    areas = []
     for gi, g in enumerate(plano["grupos"]):
         ii = g["idx"]
         if not ii:
@@ -631,7 +633,8 @@ def dividir(T, plano):
         pk = acumulo(g["freq"], ds) if g["freq"] in DIAS else 1
         t_seg = np.array([t_dia * carga.get(i, 0) / pop for i in ii])
         km = np.array([T.segs[i]["km"] for i in ii])
-        pesos = km / cap_km + (t_seg * pk / cap_t if tipo == "coleta" and t_dia else 0)
+        # coleta: o tamanho do circuito é o PESO (t por coleta); sem a geração do edital, km
+        pesos = t_seg * pk / cap_t if tipo == "coleta" and t_dia else km / cap_km
         pts = np.array([[T.segs[i]["geom"].interpolate(0.5, normalized=True).x,
                          T.segs[i]["geom"].interpolate(0.5, normalized=True).y] for i in ii])
         rot = bissecao(pts, pesos, n)
@@ -640,6 +643,7 @@ def dividir(T, plano):
         else:
             area = area_mun if area_mun is not None else \
                 MultiLineString([T.segs[i]["geom"] for i in ii]).convex_hull.buffer(200)
+        areas.append(area)
         polis = None
         if hasattr(T, "quadras_em"):
             polis = poligonos_quadras(T, ii, rot, n, area)
@@ -651,10 +655,721 @@ def dividir(T, plano):
                 continue
             circuitos.append({"grupo": gi, "parte": k, "idx": sel, "geom": polis[k],
                               "vias_geom": MultiLineString([T.segs[i]["geom"] for i in sel]),
-                              "freq": g["freq"], "nomes": g["nomes"],
+                              "freq": g["freq"], "nomes": g["nomes"], "pk": pk,
                               "km": sum(T.segs[i]["km"] for i in sel),
                               "t": sum(t_dia * carga.get(i, 0) / pop for i in sel) * pk})
+    contiguos(T, circuitos, areas, plano)
+    _ciclo_equilibrio(T, circuitos, areas, plano)
     return circuitos
+
+
+# ------------------------------------------------------------------ circuitos do mesmo tamanho
+TOL_EQUILIBRIO = 0.05        # ±5% do alvo
+MAX_MOVIMENTOS = 40000
+
+
+def _peso_fn(T, plano):
+    """Tamanho de cada trecho no circuito: coleta = t por coleta (o peso); demais = km."""
+    if plano["tipo"] == "coleta" and plano.get("t_dia") and plano.get("pop"):
+        carga, pop, t_dia = plano["carga"], plano["pop"], plano["t_dia"]
+        return lambda i, ci: t_dia * carga.get(i, 0) / pop * ci.get("pk", 1)
+    return lambda i, ci: T.segs[i]["km"]
+
+
+def _atualizar(T, plano, ci):
+    ci["km"] = sum(T.segs[i]["km"] for i in ci["idx"])
+    if plano["tipo"] == "coleta" and plano.get("t_dia") and plano.get("pop"):
+        w = _peso_fn(T, plano)
+        ci["t"] = sum(w(i, ci) for i in ci["idx"])
+    ci["vias_geom"] = MultiLineString([T.segs[i]["geom"] for i in ci["idx"]])
+    # o equilíbrio pode passar ruas de um bairro vizinho: a lista de bairros acompanha
+    if getattr(T, "bairros", None) and ci["nomes"] != ["Município"]:
+        km_b = defaultdict(float)
+        for i in ci["idx"]:
+            b = T.segs[i].get("bairro", -1)
+            if b is not None and b >= 0:
+                km_b[T.bairros[b]["nome"]] += T.segs[i]["km"]
+        if km_b:
+            ci["nomes"] = sorted(km_b, key=lambda x: -km_b[x])
+
+
+def equilibrar(T, circuitos, plano, tol=TOL_EQUILIBRIO, max_mov=MAX_MOVIMENTOS):
+    """Circuitos da mesma frequência com o mesmo tamanho (coleta: t por coleta; varrição
+    e demais: km). Passa trechos da divisa do maior para o vizinho menor, um a um, sem
+    separar o circuito em pedaços. Na varrição semanal o alvo é o km do edital por
+    circuito: o circuito pequeno pega ruas ainda não escolhidas em volta dele, e o grande
+    solta ruas da ponta. Guarda em plano["equilibrio"] o antes/depois."""
+    cs = [ci for ci in circuitos if ci["idx"]]
+    if not cs:
+        return
+    segs = T.segs
+    w = _peso_fn(T, plano)
+    n = len(cs)
+    conj = [set(ci["idx"]) for ci in cs]
+    dono = {i: k for k in range(n) for i in conj[k]}
+    no = defaultdict(set)                       # nó → trechos que estão em circuito
+    for i in dono:
+        no[segs[i]["u"]].add(i)
+        no[segs[i]["v"]].add(i)
+    m = [sum(w(i, cs[k]) for i in conj[k]) for k in range(n)]
+    classe = [ci["freq"] for ci in cs]
+    alvo = {}
+    for f in set(classe):
+        ks = [k for k in range(n) if classe[k] == f]
+        alvo[f] = sum(m[k] for k in ks) / len(ks)
+    livres = set()
+    if plano["tipo"] == "varricao":
+        livres = set(plano["idx"]) - set(dono)
+        for f in alvo:
+            if f != "diaria":
+                alvo[f] = plano["cap_km"]
+    antes = list(m)
+
+    def rel(k):
+        a = alvo[classe[k]]
+        return m[k] / a if a else 1.0
+
+    def outra_ponta(j, x):
+        return segs[j]["v"] if segs[j]["u"] == x else segs[j]["u"]
+
+    def conectado_sem(k, i, limite=800):
+        u, v = segs[i]["u"], segs[i]["v"]
+        if len(no[u] & conj[k]) <= 1 or len(no[v] & conj[k]) <= 1:
+            return True                         # ponta: sair não separa o circuito
+        vistos, fila = {u}, [u]
+        while fila and len(vistos) < limite:
+            x = fila.pop()
+            for j in no[x] & conj[k]:
+                if j == i:
+                    continue
+                y = outra_ponta(j, x)
+                if y == v:
+                    return True
+                if y not in vistos:
+                    vistos.add(y)
+                    fila.append(y)
+        return False
+
+    def tirar(i, k):
+        conj[k].discard(i)
+        m[k] -= w(i, cs[k])
+        dono.pop(i, None)
+        no[segs[i]["u"]].discard(i)
+        no[segs[i]["v"]].discard(i)
+
+    def por(i, k):
+        conj[k].add(i)
+        m[k] += w(i, cs[k])
+        dono[i] = k
+        no[segs[i]["u"]].add(i)
+        no[segs[i]["v"]].add(i)
+
+    # 1) varrição semanal: cada circuito no km do edital, com ruas livres vizinhas
+    if livres:
+        nf = defaultdict(set)
+        for i in livres:
+            nf[segs[i]["u"]].add(i)
+            nf[segs[i]["v"]].add(i)
+        carga = plano["carga"]
+
+        def dens(i):
+            return carga.get(i, 0) / max(segs[i]["km"], 1e-6)
+
+        def soltar(i, k):
+            tirar(i, k)
+            livres.add(i)
+            nf[segs[i]["u"]].add(i)
+            nf[segs[i]["v"]].add(i)
+
+        def pegar(i, k):
+            livres.discard(i)
+            nf[segs[i]["u"]].discard(i)
+            nf[segs[i]["v"]].discard(i)
+            por(i, k)
+
+        def grupos_de(k):
+            rest, out = set(conj[k]), []
+            while rest:
+                s0 = rest.pop()
+                g, fila = {s0}, [segs[s0]["u"], segs[s0]["v"]]
+                while fila:
+                    x = fila.pop()
+                    for j in no[x] & rest:
+                        rest.discard(j)
+                        g.add(j)
+                        fila += [segs[j]["u"], segs[j]["v"]]
+                out.append(g)
+            return sorted(out, key=lambda g: sum(segs[i]["km"] for i in g), reverse=True)
+
+        def crescer_livre(semente, a):
+            """Ruas livres ligadas à semente, as mais povoadas primeiro, até ~a km."""
+            import heapq
+            esc, km, fila, visto = [], 0.0, [(-dens(semente), semente)], {semente}
+            while fila and km < a * (1 - tol):
+                _, i = heapq.heappop(fila)
+                if km + segs[i]["km"] > a * (1 + tol):
+                    continue
+                esc.append(i)
+                km += segs[i]["km"]
+                for x in (segs[i]["u"], segs[i]["v"]):
+                    for j in nf[x]:
+                        if j not in visto:
+                            visto.add(j)
+                            heapq.heappush(fila, (-dens(j), j))
+            return esc, km
+
+        for k in range(n):
+            if classe[k] == "diaria":
+                continue
+            # um grupo de ruas só (a pé): os grupos soltos voltam a ficar livres
+            for g in grupos_de(k)[1:]:
+                for i in g:
+                    soltar(i, k)
+        for k in range(n):
+            if classe[k] == "diaria":
+                continue
+            a = alvo[classe[k]]
+            while m[k] < a * (1 - tol):
+                viz = {j for i in conj[k] for x in (segs[i]["u"], segs[i]["v"]) for j in nf[x]}
+                viz = [j for j in viz if m[k] + segs[j]["km"] <= a * (1 + tol)]
+                if not viz:
+                    break
+                j = max(viz, key=dens)
+                pegar(j, k)
+            while m[k] > a * (1 + tol) and len(conj[k]) > 1:
+                pontas = [i for i in conj[k] if len(no[segs[i]["u"]] & conj[k]) <= 1
+                          or len(no[segs[i]["v"]] & conj[k]) <= 1]
+                if not pontas:
+                    break
+                i = min(pontas, key=dens)
+                soltar(i, k)
+            if m[k] < a * (1 - tol):
+                # não cresce (cercado por outros circuitos): monta de novo onde há ruas livres
+                for i in list(conj[k]):
+                    soltar(i, k)
+                melhor = ([], 0.0)
+                for sem in sorted(livres, key=dens, reverse=True)[:40]:
+                    esc, km = crescer_livre(sem, a)
+                    if km > melhor[1]:
+                        melhor = (esc, km)
+                    if km >= a * (1 - tol):
+                        break
+                for i in melhor[0]:
+                    pegar(i, k)
+
+    # 2) troca entre vizinhos da mesma frequência (sempre baixa a soma dos quadrados)
+    for _ in range(max_mov):
+        feito = False
+        for x in sorted(range(n), key=lambda k: -rel(k)):
+            if rel(x) <= 1 + tol:
+                break
+            a = alvo[classe[x]]
+            cands = []
+            for i in conj[x]:
+                for nd in (segs[i]["u"], segs[i]["v"]):
+                    for j in no[nd]:
+                        y = dono.get(j)
+                        if y is None or y == x or classe[y] != classe[x]:
+                            continue
+                        novo = max(m[x] - w(i, cs[x]), m[y] + w(i, cs[y])) / a
+                        if novo < rel(x) - 1e-9:
+                            cands.append((novo, i, y))
+            for _, i, y in sorted(set(cands))[:40]:
+                if conectado_sem(x, i):
+                    tirar(i, x)
+                    por(i, y)
+                    feito = True
+                    break
+            if feito:
+                break
+        if not feito:
+            break
+
+    for k, ci in enumerate(cs):
+        ci["idx"] = sorted(conj[k])
+        _atualizar(T, plano, ci)
+    plano["equilibrio"] = {"medida": "t por coleta" if plano["tipo"] == "coleta"
+                           and plano.get("t_dia") else "km",
+                           "alvo": {f: round(a, 2) for f, a in alvo.items()},
+                           "antes": [round(x, 2) for x in antes],
+                           "depois": [round(x, 2) for x in m]}
+
+
+def equilibrar_quadras(T, circuitos, areas, plano, tol=TOL_EQUILIBRIO, max_mov=60000):
+    """Equilíbrio por QUADRAS inteiras: cada circuito é um conjunto de quadras ligadas, e
+    as ruas acompanham as quadras (rua entre duas quadras do mesmo circuito é dele; rua
+    na divisa fica com um dos dois lados). O maior circuito passa ao vizinho menor (mesma
+    frequência) uma quadra da divisa, ou só uma rua da divisa (ajuste fino), sem se
+    separar. O polígono é a união das quadras — não desmancha o equilíbrio.
+    Devolve False se não há quadras (aí vale o equilíbrio por ruas)."""
+    from shapely.strtree import STRtree
+    cs = [ci for ci in circuitos if ci["idx"] and ci.get("geom") is not None]
+    if len(cs) < 2 or not hasattr(T, "quadras_em"):
+        return False
+    extra = [T.limite] if plano.get("tipo") in ("coleta", "zona") and \
+        getattr(T, "limite", None) is not None else []
+    area = _uniao(list(areas) + extra) if areas or extra else None
+    qs = T.quadras_em(area) if area is not None else []
+    if len(qs) < len(cs):
+        return False
+    segs = T.segs
+    w = _peso_fn(T, plano)
+    n, nq = len(cs), len(qs)
+    classe = [ci["freq"] for ci in cs]
+    arv_q = STRtree(qs)
+    arv_c = STRtree([ci["geom"] for ci in cs])
+    # ruas ↔ quadras dos lados
+    dono = {}
+    for k, ci in enumerate(cs):
+        for i in ci["idx"]:
+            dono[i] = k
+    lados_de = {}
+    q_ruas = defaultdict(list)
+    for i in dono:
+        mm = segs[i]["geom"].interpolate(0.5, normalized=True)
+        hs = [int(j) for j in arv_q.query(mm.buffer(1.0), predicate="intersects")]
+        hs = sorted(hs, key=lambda j: qs[j].distance(mm))[:2]
+        lados_de[i] = hs
+        for j in hs:
+            q_ruas[j].append(i)
+    # rótulo de cada quadra: o circuito com mais ruas em volta dela (segue o equilíbrio
+    # por ruas); sem rua do serviço em volta, o polígono atual
+    lab = []
+    for j, q in enumerate(qs):
+        cont = defaultdict(float)
+        for i in q_ruas[j]:
+            cont[dono[i]] += segs[i]["km"]
+        if cont:
+            lab.append(max(cont, key=cont.get))
+            continue
+        p = q.representative_point()
+        hit = arv_c.query(p, predicate="within")
+        lab.append(int(hit[0]) if len(hit) else int(arv_c.nearest(p)))
+    # vizinhança das quadras (divisa de mais de 1 m)
+    viz = [set() for _ in range(nq)]
+    for a in range(nq):
+        for b in arv_q.query(qs[a].buffer(0.5), predicate="intersects"):
+            b = int(b)
+            if b > a and qs[a].boundary.intersection(qs[b].boundary).length > 1.0:
+                viz[a].add(b)
+                viz[b].add(a)
+    por_rot = defaultdict(set)
+    for j, k in enumerate(lab):
+        por_rot[k].add(j)
+
+    def componentes(k):
+        rest, comps = set(por_rot[k]), []
+        while rest:
+            s0 = rest.pop()
+            comp, fila = {s0}, [s0]
+            while fila:
+                x = fila.pop()
+                for y in viz[x]:
+                    if y in rest:
+                        rest.discard(y)
+                        comp.add(y)
+                        fila.append(y)
+            comps.append(comp)
+        return sorted(comps, key=len, reverse=True)
+
+    def rotular(j, k):
+        por_rot[lab[j]].discard(j)
+        lab[j] = k
+        por_rot[k].add(j)
+
+    # quadras soltas do circuito vão para o vizinho de mesma frequência
+    for _ in range(3):
+        for k in range(n):
+            for comp in componentes(k)[1:]:
+                cont = defaultdict(int)
+                for j in comp:
+                    for y in viz[j]:
+                        if lab[y] != k:
+                            cont[lab[y]] += 1
+                mesmas = {c: v for c, v in cont.items() if classe[c] == classe[k]}
+                alvo_k = max(mesmas or cont, key=(mesmas or cont).get) if cont else None
+                if alvo_k is not None:
+                    for j in comp:
+                        rotular(j, alvo_k)
+
+    def permitido(i):
+        """Circuitos que podem ficar com a rua i (os das quadras dos lados, mesma frequência)."""
+        ks = {lab[j] for j in lados_de.get(i, [])}
+        return {c for c in ks if classe[c] == classe[dono[i]]}
+
+    # ruas acompanham as quadras
+    for i in list(dono):
+        ok = permitido(i)
+        if ok and dono[i] not in ok:
+            dono[i] = min(ok)
+    m = [0.0] * n
+    vias_de = defaultdict(set)
+    for i, k in dono.items():
+        m[k] += w(i, cs[k])
+        vias_de[k].add(i)
+    alvo = {}
+    for f in set(classe):
+        ks = [k for k in range(n) if classe[k] == f]
+        alvo[f] = sum(m[k] for k in ks) / len(ks)
+
+    def rel(k):
+        a = alvo[classe[k]]
+        return m[k] / a if a else 1.0
+
+    def passar(i, x, y):
+        m[x] -= w(i, cs[x])
+        m[y] += w(i, cs[y])
+        dono[i] = y
+        vias_de[x].discard(i)
+        vias_de[y].add(i)
+
+    def liga_sem(k, j, limite=4000):
+        """O circuito k continua ligado sem a quadra j."""
+        resto = por_rot[k] - {j}
+        if not resto:
+            return False
+        vz = [y for y in viz[j] if y in resto]
+        if len(vz) <= 1:
+            return True
+        alvo_ = set(vz[1:])
+        vistos, fila = {vz[0]}, [vz[0]]
+        while fila and len(vistos) < limite:
+            x = fila.pop()
+            for y in viz[x]:
+                if y in resto and y not in vistos:
+                    if y in alvo_:
+                        alvo_.discard(y)
+                        if not alvo_:
+                            return True
+                    vistos.add(y)
+                    fila.append(y)
+        return not alvo_
+
+    def regiao_corte(k, j):
+        """Quadra j + as partes do circuito k que ficariam soltas sem ela (todas menos
+        a maior). Serve para passar uma quadra que liga duas partes do circuito."""
+        resto = por_rot[k] - {j}
+        comps, sobra = [], set(resto)
+        while sobra:
+            s0 = sobra.pop()
+            c, fila = {s0}, [s0]
+            while fila:
+                x = fila.pop()
+                for y in viz[x]:
+                    if y in sobra:
+                        sobra.discard(y)
+                        c.add(y)
+                        fila.append(y)
+            comps.append(c)
+        comps.sort(key=len, reverse=True)
+        R = {j}
+        for c in comps[1:]:
+            R |= c
+        return R
+
+    def ruas_que_saem(k, R):
+        return [i for q in R for i in q_ruas[q] if dono.get(i) == k and
+                not any(lab[q2] == k and q2 not in R for q2 in lados_de[i])]
+
+    for _ in range(max_mov):
+        feito = False
+        for x in sorted(range(n), key=lambda k: -rel(k)):
+            if rel(x) <= 1 + tol:
+                break
+            a = alvo[classe[x]]
+            cands = []
+            # (a) rua da divisa: troca de lado
+            for i in vias_de[x]:
+                for y in permitido(i) - {x}:
+                    novo = max(m[x] - w(i, cs[x]), m[y] + w(i, cs[y])) / a
+                    if novo < rel(x) - 1e-9:
+                        cands.append((novo, 0, "rua", i, y, None))
+            # (b) quadra da divisa
+            for j in por_rot[x]:
+                for y in {lab[b] for b in viz[j]} - {x}:
+                    if classe[y] != classe[x]:
+                        continue
+                    sai = [i for i in q_ruas[j] if dono.get(i) == x and
+                           not any(lab[q] == x for q in lados_de[i] if q != j)]
+                    d = sum(w(i, cs[x]) for i in sai)
+                    novo = max(m[x] - d, m[y] + d) / a
+                    if d > 0 and novo < rel(x) - 1e-9:
+                        cands.append((novo, 1, "quadra", j, y, sai))
+            cands.sort(key=lambda c: (c[0], c[1]))
+            for _, _, tipo_, j, y, sai in cands[:80]:
+                if tipo_ == "rua":
+                    passar(j, x, y)
+                    feito = True
+                    break
+                if liga_sem(x, j):
+                    rotular(j, y)
+                    for i in sai:
+                        passar(i, x, y)
+                    feito = True
+                    break
+                R = regiao_corte(x, j)
+                if len(R) * 2 < len(por_rot[x]):
+                    sai_r = list(set(ruas_que_saem(x, R)))
+                    d = sum(w(i, cs[x]) for i in sai_r)
+                    if d > 0 and max(m[x] - d, m[y] + d) < m[x] - 1e-9:
+                        for q in R:
+                            rotular(q, y)
+                        for i in sai_r:
+                            passar(i, x, y)
+                        feito = True
+                        break
+            if feito:
+                break
+        if not feito:
+            # o menor puxa do vizinho maior (rua ou quadra da divisa)
+            for x in sorted(range(n), key=rel):
+                if rel(x) >= 1 - tol:
+                    break
+                a = alvo[classe[x]]
+                cands = []
+                for j in por_rot[x]:
+                    for b_ in viz[j]:
+                        y = lab[b_]
+                        if y == x or classe[y] != classe[x]:
+                            continue
+                        for i in q_ruas[b_]:
+                            if dono.get(i) == y and x in permitido(i) and \
+                                    m[x] + w(i, cs[x]) < m[y] - 1e-9:
+                                cands.append((-(m[y] - m[x]), 0, "rua", i, y, None))
+                        sai = [i for i in q_ruas[b_] if dono.get(i) == y and
+                               not any(lab[q] == y for q in lados_de[i] if q != b_)]
+                        d = sum(w(i, cs[y]) for i in sai)
+                        if d > 0 and m[x] + d < m[y] - 1e-9:
+                            cands.append((-(m[y] - m[x]) + d / a, 1, "quadra", b_, y, sai))
+                cands.sort(key=lambda c: (c[0], c[1]))
+                for _, _, tipo_, j, y, sai in cands[:80]:
+                    if tipo_ == "rua":
+                        passar(j, y, x)
+                        feito = True
+                        break
+                    if liga_sem(y, j):
+                        rotular(j, x)
+                        for i in sai:
+                            passar(i, y, x)
+                        feito = True
+                        break
+                    R = regiao_corte(y, j)
+                    if len(R) * 2 < len(por_rot[y]):
+                        sai_r = list(set(ruas_que_saem(y, R)))
+                        d = sum(w(i, cs[y]) for i in sai_r)
+                        if d > 0 and m[x] + d < m[y] - 1e-9:
+                            for q in R:
+                                rotular(q, x)
+                            for i in sai_r:
+                                passar(i, y, x)
+                            feito = True
+                            break
+                if feito:
+                    break
+        if not feito:
+            break
+
+    novos = defaultdict(list)
+    for i, k in dono.items():
+        novos[k].append(i)
+    for k, ci in enumerate(cs):
+        ci["idx"] = sorted(novos.get(k, []))
+        g = _uniao([qs[j] for j in por_rot[k]]) if por_rot[k] else None
+        ci["geom"] = g if g is not None else ci["geom"]
+        _atualizar(T, plano, ci)
+    return True
+
+
+RODADAS_EQUILIBRIO = 4
+
+
+def _desvio(T, circuitos, plano):
+    """Maior desvio (relativo à média da frequência) entre os circuitos."""
+    w = _peso_fn(T, plano)
+    por = defaultdict(list)
+    for ci in circuitos:
+        if ci["idx"]:
+            por[ci["freq"]].append(sum(w(i, ci) for i in ci["idx"]))
+    d = 0.0
+    for v in por.values():
+        mu = sum(v) / len(v)
+        if mu:
+            d = max(d, max(abs(x - mu) / mu for x in v))
+    return d
+
+
+def _ciclo_equilibrio(T, circuitos, areas, plano, rodadas=RODADAS_EQUILIBRIO):
+    """Equilibra, refaz os polígonos e deixa cada circuito num pedaço só; repete e fica
+    com a rodada de menor desvio (os polígonos por quadra inteira mexem um pouco nas
+    vias da divisa)."""
+    campos = ("idx", "geom", "km", "t", "vias_geom")
+    melhor = (_desvio(T, circuitos, plano), [{k: ci.get(k) for k in campos} for ci in circuitos])
+    for _ in range(rodadas):
+        equilibrar(T, circuitos, plano)
+        if plano.get("tipo") == "varricao":
+            # circuito a pé é uma seleção de ruas: o polígono segue as ruas
+            refazer_poligonos(T, circuitos, areas, plano, quadras=False)
+        elif not equilibrar_quadras(T, circuitos, areas, plano):
+            refazer_poligonos(T, circuitos, areas, plano)
+        contiguos(T, circuitos, areas, plano)
+        d = _desvio(T, circuitos, plano)
+        if d < melhor[0] - 1e-6:
+            melhor = (d, [{k: ci.get(k) for k in campos} for ci in circuitos])
+        if d <= TOL_EQUILIBRIO * 2:
+            break
+    for ci, st_ in zip(circuitos, melhor[1]):
+        ci.update(st_)
+    plano["desvio_tamanho"] = melhor[0]
+
+
+def refazer_poligonos(T, circuitos, areas, plano, quadras=True):
+    """Polígonos de todos os circuitos de novo, com as vias depois do equilíbrio (quadras
+    inteiras; sem quadras, Voronoi)."""
+    cs = [ci for ci in circuitos if ci["idx"]]
+    if not cs:
+        return
+    ii = [i for ci in cs for i in ci["idx"]]
+    rot = np.array([k for k, ci in enumerate(cs) for _ in ci["idx"]])
+    extra = [T.limite] if plano.get("tipo") in ("coleta", "zona") and \
+        getattr(T, "limite", None) is not None else []
+    area = _uniao(list(areas) + extra) if areas or extra else None
+    if area is None:
+        return
+    polis = None
+    if quadras and len(cs) > 1 and hasattr(T, "quadras_em"):
+        polis = poligonos_quadras(T, ii, rot, len(cs), area)
+    if polis is None:
+        polis = poligonos([T.segs[i]["geom"] for i in ii], rot, len(cs), area)
+    novos = defaultdict(list)
+    for j, i in enumerate(ii):
+        novos[int(rot[j])].append(i)
+    for k, ci in enumerate(cs):
+        ci["idx"] = novos.get(k, [])
+        ci["geom"] = polis[k]
+        _atualizar(T, plano, ci)
+
+
+# ------------------------------------------------------------------ circuito num pedaço só
+AREA_MIN = 5.0                # m²: pedaços menores que isso são resto de arredondamento
+
+
+def _partes(g):
+    if g is None or g.is_empty:
+        return []
+    return [x for x in getattr(g, "geoms", [g]) if x.geom_type == "Polygon" and x.area > AREA_MIN]
+
+
+def _uniao(gs):
+    import shapely
+    u = shapely.set_precision(unary_union([g for g in gs if g is not None]), 0.001)
+    ps = _partes(u)
+    return unary_union(ps) if ps else None
+
+
+def contiguos(T, circuitos, areas, plano):
+    """Cada circuito num pedaço só e a área do serviço toda coberta:
+    1. sobra da área (sem circuito) vai para o circuito dono das vias dentro dela, senão
+       para o vizinho com a divisa mais longa;
+    2. pedaço solto de um circuito (o pedaço principal é o que tem mais vias dele) vai,
+       com as vias dentro dele, para o vizinho de mesma frequência com a divisa mais longa
+       (senão qualquer vizinho). Pedaço sem vizinho (ilha) fica.
+    Recalcula km, tempo e vias dos circuitos que mudaram."""
+    import shapely
+    from shapely.strtree import STRtree
+    cs = [ci for ci in circuitos if ci["geom"] is not None]
+    if len(cs) < 2:
+        return
+    for ci in cs:
+        ci["geom"] = _uniao([ci["geom"]])
+    cs = [ci for ci in cs if ci["geom"] is not None]
+    meio = {}
+
+    def m(i):
+        if i not in meio:
+            meio[i] = T.segs[i]["geom"].interpolate(0.5, normalized=True)
+        return meio[i]
+
+    def divisa(q, g):
+        return q.buffer(1.0).intersection(g).area if g is not None else 0.0
+
+    # 1) sobra da área
+    # coleta e zona atendem o município todo: a divisa externa é o limite do município
+    # (os bairros do OSM deixam tiras na borda); a varrição só a área das ruas escolhidas
+    extra = [T.limite] if plano.get("tipo") in ("coleta", "zona") and \
+        getattr(T, "limite", None) is not None else []
+    tudo = _uniao(list(areas) + extra) if areas or extra else None
+    if tudo is not None:
+        sobra = shapely.set_precision(tudo.difference(_uniao([c["geom"] for c in cs])), 0.001)
+        partes = _partes(sobra)
+        if partes:
+            pts, dono_de = [], []
+            for k, ci in enumerate(cs):
+                for i in ci["idx"]:
+                    pts.append(m(i))
+                    dono_de.append((k, T.segs[i]["km"]))
+            arv_p = STRtree(pts)
+            arv_c = STRtree([c["geom"] for c in cs])
+            novos = defaultdict(list)
+            for q in partes:
+                dono = defaultdict(float)
+                for j in arv_p.query(q, predicate="contains"):
+                    k, km = dono_de[int(j)]
+                    dono[k] += km
+                if dono:
+                    novos[max(dono, key=dono.get)].append(q)
+                    continue
+                viz = [(divisa(q, cs[int(j)]["geom"]), int(j))
+                       for j in arv_c.query(q.buffer(1.0), predicate="intersects")]
+                viz = [v for v in viz if v[0] > AREA_MIN]
+                if viz:
+                    novos[max(viz)[1]].append(q)
+            for k, qs in novos.items():
+                cs[k]["geom"] = _uniao([cs[k]["geom"]] + qs)
+
+    # 2) pedaços soltos
+    mudou = set()
+    for _ in range(500):
+        trocou = False
+        arv = STRtree([c["geom"] for c in cs])
+        for k, ci in enumerate(cs):
+            ps = _partes(ci["geom"])
+            if len(ps) < 2:
+                continue
+
+            def km_em(q):
+                return sum(T.segs[i]["km"] for i in ci["idx"] if q.contains(m(i)))
+            ps.sort(key=lambda q: (km_em(q), q.area), reverse=True)
+            for q in ps[1:]:
+                viz = []
+                for j in arv.query(q.buffer(1.0), predicate="intersects"):
+                    j = int(j)
+                    if j == k:
+                        continue
+                    d = divisa(q, cs[j]["geom"])
+                    if d > AREA_MIN:
+                        viz.append((cs[j]["freq"] == ci["freq"], d, j))
+                if not viz:
+                    continue                      # ilha: fica no circuito
+                _, _, j = max(viz)
+                cj = cs[j]
+                ir = [i for i in ci["idx"] if q.buffer(0.5).contains(m(i))]
+                if len(ir) == len(ci["idx"]):
+                    continue                      # não esvazia um circuito
+                ci["idx"] = [i for i in ci["idx"] if i not in set(ir)]
+                cj["idx"] = cj["idx"] + ir
+                ci["geom"] = _uniao([ci["geom"].difference(q)])
+                cj["geom"] = _uniao([cj["geom"], q])
+                mudou |= {id(ci), id(cj)}
+                trocou = True
+            if trocou:
+                break                             # árvore desatualizada: recomeça
+        if not trocou:
+            break
+    if not mudou:
+        return
+    for ci in cs:
+        if id(ci) in mudou:
+            _atualizar(T, plano, ci)
 
 
 def _ruas(T, idx, n=3):
@@ -782,6 +1497,8 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
                     r = RT.rota(rede, ci["idx"], ini)
                 ci["rota"] = r
                 ci["itinerario"] = RT.itinerario(T.segs, r["passos"], dup)
+                # no mapa cada via aparece uma vez (sem linha em cima de linha)
+                ci["itinerario_mapa"] = RT.itinerario(T.segs, RT.passos_unicos(r["passos"]), dup)
                 ci["km_desloc"] = r["km_deslocamento"]
         if tipo == "varricao":
             longe = [ci for ci in circ if ci.get("km_desloc", 0) > 0.8 * ci["km"]]
@@ -799,6 +1516,12 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
             ci["horas"] = _horas(plano, ci)
         res[c] = {"plano": plano, "circuitos": circ, "tipo": tipo}
     return res
+
+
+def _viagens(plano, ci):
+    """Viagens do caminhão no circuito: t por coleta ÷ t por viagem (arredonda para cima)."""
+    tv = float(plano["par"].get("t_viagem") or 0)
+    return max(1, math.ceil(ci["t"] / tv - 0.05)) if tv and ci.get("t") else None
 
 
 def _horas(plano, ci):
@@ -831,7 +1554,7 @@ def resumo(res):
 
 CAMPOS_SETORES = [("bairros", ogr.OFTString), ("veiculo", ogr.OFTString),
                   ("km", ogr.OFTReal), ("km_desloc", ogr.OFTReal), ("t_coleta", ogr.OFTReal),
-                  ("horas", ogr.OFTReal), ("origem", ogr.OFTString)]
+                  ("horas", ogr.OFTReal), ("viagens", ogr.OFTInteger), ("origem", ogr.OFTString)]
 CAMPOS_ROTAS = [("via", ogr.OFTString), ("tipo", ogr.OFTString), ("dupla", ogr.OFTInteger),
                 ("km", ogr.OFTReal), ("origem", ogr.OFTString)]
 
@@ -877,11 +1600,12 @@ def gravar(gpkg, p, res):
                         "bairros": ", ".join(ci["nomes"])[:250], "veiculo": ci.get("veiculo"),
                         "km": round(ci["km"], 2), "km_desloc": round(ci.get("km_desloc", 0), 2),
                         "t_coleta": round(ci["t"], 2) if r["tipo"] == "coleta" else None,
-                        "horas": round(ci["horas"], 2) if ci.get("horas") else None})
+                        "horas": round(ci["horas"], 2) if ci.get("horas") else None,
+                        "viagens": _viagens(pl, ci) if r["tipo"] == "coleta" else None})
                 ls.CreateFeature(f)
             if lr is None:
                 continue
-            itin = ci.get("itinerario")
+            itin = ci.get("itinerario_mapa") or ci.get("itinerario")
             if itin:
                 for it in itin:
                     fr = ogr.Feature(lr.GetLayerDefn())
@@ -937,13 +1661,14 @@ def planilha(destino, res, nomes_servicos=None):
     wc = wb.create_sheet("Circuitos")
     wc.append(["Serviço", "Circuito", "Veículo/equipe", "Turno", "Frequência", "Dias",
                "Bairros", "Principais vias", "km de serviço", "km de deslocamento",
-               "t por coleta (pico)", "Horas estimadas"])
+               "t por coleta", "Viagens", "Horas estimadas"])
     for c, r in res.items():
         for ci in r["circuitos"]:
             wc.append([c, ci["codigo"], ci.get("veiculo"), ci.get("turno"), ci.get("frequencia"),
                        ci.get("dias"), ", ".join(ci["nomes"]), ci.get("ruas"),
                        round(ci["km"], 2), round(ci.get("km_desloc", 0), 2),
                        round(ci["t"], 2) if r["tipo"] == "coleta" else None,
+                       _viagens(r["plano"], ci) if r["tipo"] == "coleta" else None,
                        round(ci["horas"], 2) if ci.get("horas") else None])
     wi = wb.create_sheet("Itinerários")
     wi.append(["Serviço", "Circuito", "Ordem", "Via", "Tipo", "Dupla", "km"])
