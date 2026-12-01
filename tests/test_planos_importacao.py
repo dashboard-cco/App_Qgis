@@ -13,8 +13,10 @@ import sys
 import tempfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
+# dados de Brasília (Gdb, Edital) ficam fora do repositório: Plataforma_qgis\Brasilia
+DADOS = os.environ.get("APP_QGIS_DADOS") or os.path.join(AQUI, "..", "..", "..", "Brasilia")
 PLUGIN = os.path.join(AQUI, "..", "src", "qgis_ia")
-GDB = os.path.join(AQUI, "..", "Gdb")
+GDB = os.path.join(DADOS, "Gdb")
 sys.path.insert(0, PLUGIN)
 
 from osgeo import gdal, ogr, osr  # noqa: E402

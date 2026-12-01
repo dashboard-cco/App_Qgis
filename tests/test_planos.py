@@ -13,9 +13,11 @@ import tempfile
 import zipfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
+# dados de Brasília (Gdb, Edital) ficam fora do repositório: Plataforma_qgis\Brasilia
+DADOS = os.environ.get("APP_QGIS_DADOS") or os.path.join(AQUI, "..", "..", "..", "Brasilia")
 SRC = os.path.join(AQUI, "..", "src")
 PLUGIN = os.path.join(SRC, "qgis_ia")
-EDITAL = os.path.join(AQUI, "..", "Edital")
+EDITAL = os.path.join(DADOS, "Edital")
 sys.path.insert(0, PLUGIN)
 
 from planos import checklist, config_ia, documentos, extracao, perfil  # noqa: E402

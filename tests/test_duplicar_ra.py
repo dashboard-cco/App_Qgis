@@ -7,6 +7,8 @@ import os
 import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
+# dados de Brasília (Gdb, Edital) ficam fora do repositório: Plataforma_qgis\Brasilia
+DADOS = os.environ.get("APP_QGIS_DADOS") or os.path.join(AQUI, "..", "..", "..", "Brasilia")
 sys.path.insert(0, os.path.join(AQUI, "..", "src"))
 import qgis  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(qgis.__file__)), "plugins"))
@@ -31,7 +33,7 @@ def check(cond, msg):
 proj = QgsProject.instance()
 
 # 1) camada com codigo_ra (polígonos reais do CC01.gdb, só leitura)
-gdb = os.path.join(AQUI, "..", "Gdb", "CC01.gdb")
+gdb = os.path.join(DADOS, "Gdb", "CC01.gdb")
 if os.path.isdir(gdb):
     pol = QgsVectorLayer(f"{gdb}|layername=lm_area_circuito_planejado", "circuitos", "ogr")
     check(pol.isValid(), "abre CC01")
