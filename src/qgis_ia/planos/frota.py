@@ -631,7 +631,9 @@ ETAPAS = ("mesmos_dias", "dias_contidos")
 
 
 def _compativeis(x, v, mesma_regiao, etapa):
-    """v pode receber (parte de) x?"""
+    """v pode receber (parte de) x? (circuito protegido não recebe)"""
+    if v.get("fixo"):
+        return False
     if x["equip"] != v["equip"] or x["turno"] != v["turno"]:
         return False
     if mesma_regiao and x["regiao"] != v["regiao"]:
@@ -749,7 +751,8 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
            substituicoes=None, historico=None, jornada=None, horarios=True, mudar_turno=True,
            equipar=None, desdobrar="", equip_desdobrar=None, distancia_desdobrar=8000.0,
            redimensionar=False, distancia_max=5000.0, max_receptores_max=8,
-           fechar=False, jornada_max=8 + 50 / 60, so_conteineres=None):
+           fechar=False, jornada_max=8 + 50 / 60, so_conteineres=None, fixos=None,
+           forcar=True):
     """Proposta para o plano ficar como o edital pede (nada é gravado).
 
     Etapas:
@@ -784,8 +787,19 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
     equipar={codigo: equipamento}: passa estes circuitos para outro equipamento antes de tudo
     (ex.: o munk da DL Sul faz o Noroeste: {"182501": "1", "182502": "1"}).
     metodo: "auto" (o que equilibra melhor), "juntar" ou "dividir".
-    outra_regiao=True: em último caso, aceita vizinho de outra região (campo de região)."""
+    outra_regiao=True: em último caso, aceita vizinho de outra região (campo de região).
+    fixos=[códigos]: circuitos protegidos (ex.: os distantes da garagem, que ficam inteiros
+    com hora extra — decisão do usuário, 2026-12-02): não são desfeitos, não recebem linhas
+    nem mudam de turno; só passam linhas quando estão acima da jornada.
+    forcar=False: ao fechar a frota, ninguém passa de 'jornada_max'; o que não couber fica
+    em 'nao_coube' e nos pontos para o órgão (em vez de circuitos de 10-11 h)."""
     servicos, lote, circ, mapa, avisos, nomes, rec = _contexto(p, caminho, servicos, lote, mapa)
+    fixos = {str(c).strip() for c in (fixos or []) if str(c).strip()}
+    for c in circ:
+        c["fixo"] = c["codigo"] in fixos
+    faltam = sorted(fixos - {c["codigo"] for c in circ})
+    if faltam:
+        avisos.append(f"Circuitos protegidos que não estão no plano: {', '.join(faltam[:10])}")
     for c in circ:
         for ln in c["linhas"]:
             ln.setdefault("dias0", list(c["dias"]))
@@ -938,8 +952,8 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
             outro = "Diurno" if t == "Noturno" else "Noturno"
             if rec["equip"].get(eq, {}).get(outro, 0) <= 0:
                 continue
-            for c in sorted([c for c in circ if c["equip"] == eq and c["turno"] == t],
-                            key=lambda c: c["t"] or 0):
+            for c in sorted([c for c in circ if c["equip"] == eq and c["turno"] == t
+                             and not c.get("fixo")], key=lambda c: c["t"] or 0):
                 if _excessos(circ, rec, folga).get((eq, t), 0) <= 0:
                     break
                 antes_c = (c["turno"], c["ini"], c["fim"])
@@ -992,7 +1006,8 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
         if not lim:
             avisos.append("Fechar a frota com horas a mais precisa do histórico de operação.")
         else:
-            o7, fechados = _fechar_frota(circ, rec, nomes, folga, lim, por_cod, jornada_max)
+            o7, fechados = _fechar_frota(circ, rec, nomes, folga, lim, por_cod, jornada_max,
+                                         forcar=forcar)
             ops += o7
 
     def jlim(eq, t):
@@ -1041,7 +1056,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
     res = {"plano": os.path.normpath(caminho), "servicos": servicos, "lote": lote,
             "mapa": mapa, "folga": folga, "metodo": metodo, "trocas": trocas, "operacoes": ops,
             "horarios": mud_horario, "mudancas_turno": mud_turno, "acima_jornada": acima,
-            "equipados": equipados, "desdobramentos": novos,
+            "equipados": equipados, "desdobramentos": novos, "fixos": sorted(fixos),
             "horas_a_mais": horas_a_mais, "jornada_max": round(jornada_max, 4) if fechados else None,
             "acima_jornada_antes": acima_antes,
             "horas_antes": horas_antes, "horas_depois": horas_depois,
@@ -1430,7 +1445,8 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
                     for d, s in enumerate(x["dias"]) if s)
             return g + (x["t"] if (x["equip"], x["turno"]) in exc else 0)
 
-        cands = [x for x in circ if not x.get("novo") and x["turno"] != turno and da_base(x)
+        cands = [x for x in circ if not x.get("novo") and not x.get("fixo")
+                 and x["turno"] != turno and da_base(x)
                  and x.get("t") is not None and x["t"] <= J + 1e-6 and ganho(x) > 0
                  and (not so_conteineres or _eh_ponto_a_ponto(rot, x))]
         if not cands:
@@ -1500,7 +1516,8 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
 def _receptores_max(x, circ, lim, distancia, turnos):
     """Vizinhos que podem receber linhas de x no redimensionamento: mesmo equipamento, rodam
     em todos os dias de x, num dos 'turnos', com folga na jornada e até 'distancia'."""
-    return [v for v in circ if v is not x and not v.get("novo") and v["equip"] == x["equip"]
+    return [v for v in circ if v is not x and not v.get("novo") and not v.get("fixo")
+            and v["equip"] == x["equip"]
             and v["turno"] in turnos and _tem_tempo(v) and _folga(v, lim) > 0.05
             and all(dv or not dx for dx, dv in zip(x["dias"], v["dias"]))
             and _dist(x["geom"], v["geom"]) <= distancia]
@@ -1535,7 +1552,7 @@ def _redimensionar(circ, rec, nomes, folga, lim, por_cod, distancia, max_recepto
                               if (e, tt) == (eq, t) and n > rec["equip"][eq].get(t, 0)}
                     for (eq, t) in exc}
         cands = [x for x in circ if (x["equip"], x["turno"]) in exc and not x.get("novo")
-                 and x["codigo"] not in tentados and _tem_tempo(x) and x["linhas"]
+                 and not x.get("fixo") and x["codigo"] not in tentados and _tem_tempo(x) and x["linhas"]
                  and x["carga"] > 0
                  and any(x["dias"][d] for d in dias_exc[(x["equip"], x["turno"])])]
         if not cands:
@@ -1618,7 +1635,7 @@ def _equilibrar(circ, alvo, lim, por_cod, nomes, distancia, it_max=600):
     movidos = []                         # [(x, v, linhas, t_x antes, t_v antes)] em ordem
     for _ in range(it_max):
         cs = [c for c in circ if (c["equip"], c["turno"]) in alvo and not c.get("novo")
-              and _tem_tempo(c) and c["linhas"] and c["carga"] > 0]
+              and not c.get("fixo") and _tem_tempo(c) and c["linhas"] and c["carga"] > 0]
         if len(cs) < 2:
             break
         cs.sort(key=lambda c: -c["t"])
@@ -1682,11 +1699,12 @@ def _equilibrar(circ, alvo, lim, por_cod, nomes, distancia, it_max=600):
 
 
 def _fechar_frota(circ, rec, nomes, folga, lim, por_cod, jmax, distancias=(5000, 15000, 30000),
-                  max_receptores=8):
+                  max_receptores=8, forcar=True):
     """Fecha a frota do edital no turno que ainda passa dela, com horas a mais: tira circuitos
     e reparte as linhas entre os vizinhos do mesmo turno (que rodam nos mesmos dias) até
     'jmax' por circuito (já contando a 2ª viagem); se não couber, manda cada linha ao vizinho
-    que fica com o menor tempo. Depois alivia quem passou de 'jmax'. Devolve (ops, alvo)."""
+    que fica com o menor tempo (forcar=False: não; o excesso fica para o órgão). Depois
+    alivia quem passou de 'jmax'. Circuitos fixos não saem nem recebem. Devolve (ops, alvo)."""
     cap, jfn = lim
     alvo = set(_excessos(circ, rec, folga))
     if not alvo:
@@ -1705,14 +1723,14 @@ def _fechar_frota(circ, rec, nomes, folga, lim, por_cod, jmax, distancias=(5000,
         dias_exc = {k: {d for (d, e, tt), n in nec.items()
                         if (e, tt) == k and n > rec["equip"][k[0]].get(k[1], 0)} for k in exc}
         cands = [x for x in circ if (x["equip"], x["turno"]) in exc and not x.get("novo")
-                 and _tem_tempo(x) and x["linhas"] and x["carga"] > 0
+                 and not x.get("fixo") and _tem_tempo(x) and x["linhas"] and x["carga"] > 0
                  and any(x["dias"][d] for d in dias_exc[(x["equip"], x["turno"])])]
         # primeiro os alternados (os diários só recebem de diários) e os de menor tempo
         cands.sort(key=lambda x: (sum(x["dias"]), x["t"]))
         feito = None
         for x in cands:
             viz_todos = [v for v in circ if v is not x and not v.get("novo")
-                         and v["equip"] == x["equip"] and v["turno"] == x["turno"]
+                         and not v.get("fixo") and v["equip"] == x["equip"] and v["turno"] == x["turno"]
                          and _tem_tempo(v)
                          and all(dv or not dx for dx, dv in zip(x["dias"], v["dias"]))]
             for dist in distancias:
@@ -1731,10 +1749,11 @@ def _fechar_frota(circ, rec, nomes, folga, lim, por_cod, jmax, distancias=(5000,
                     break
             if feito:
                 break
-        if not feito and cands:
+        if not feito and cands and forcar:
             # ninguém cabe até jmax: o mais fácil vai para quem fica com menos tempo
             for x in cands:
                 viz = [v for v in circ if v is not x and not v.get("novo")
+                       and not v.get("fixo")
                        and v["equip"] == x["equip"] and v["turno"] == x["turno"]
                        and _tem_tempo(v)
                        and all(dv or not dx for dx, dv in zip(x["dias"], v["dias"]))
@@ -1833,7 +1852,7 @@ def _melhor_operacao(circ, exc, por_cod, etapa, metodo, mesma_regiao, distancia,
         return lim is not None and _tem_tempo(x, v) and x["carga"] > 0
 
     for x in circ:
-        if (x["equip"], x["turno"]) not in exc:
+        if (x["equip"], x["turno"]) not in exc or x.get("fixo"):
             continue
         viz = [v for v in circ if v is not x and _compativeis(x, v, mesma_regiao, etapa)
                and _dist(x["geom"], v["geom"]) <= distancia]

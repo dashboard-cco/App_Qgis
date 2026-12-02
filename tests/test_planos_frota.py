@@ -48,6 +48,10 @@ check(F._pico([c(420, 600), c(630, 900)], 60) == 2, "folga de 60 min")
 check(F._pico([c(1140, 120), c(1150, 130)], 0) == 2, "noturno que vira o dia")
 nec = F.necessidade([c(420, 900), c(420, 900, (1, 1, 0, 0, 0, 0, 0))], 60)
 check(nec["veiculos"][("0", "Diurno")] == (2, 0), f"pico na segunda {nec['veiculos']}")
+cx = dict(c(420, 900), regiao="A")
+check(F._compativeis(cx, dict(cx), True, "mesmos_dias")
+      and not F._compativeis(cx, dict(cx, fixo=True), True, "mesmos_dias"),
+      "circuito protegido (fixo) não recebe linhas")
 
 p = perfil.perfil_slu_df()
 check(not perfil.valida({k: v for k, v in p.items() if not k.startswith("_")}),
@@ -352,6 +356,21 @@ try:
           F._hm(pcf[a0["circuito"]]["fim"]) == a0["fim"], f"término real gravado: {a0}")
     xf = F.relatorio_xlsx(pf, os.path.join(tmp, "frota_fechar.xlsx"))
     check("Horas a mais" in load_workbook(xf).sheetnames, "xlsx com horas a mais")
+
+    # circuitos protegidos (distantes da garagem, decisão 2026-12-02) e sem forçar acima de 8h50
+    tirados = [o["circuito"] for o in pf["operacoes"] if o["tipo"] in ("juntar", "dividir")][:3]
+    pp = F.propor(p_f, cc, historico=h, redimensionar=True, fechar=True, fixos=tirados,
+                  forcar=False)
+    sai = {o["circuito"] for o in pp["operacoes"] if o["tipo"] in ("juntar", "dividir")}
+    recebe = {r_["codigo"] for o in pp["operacoes"] for r_ in o["recebem"]}
+    check(tirados and not (set(tirados) & sai) and not (set(tirados) & recebe)
+          and pp["fixos"] == sorted(tirados),
+          f"protegidos não saem nem recebem: {tirados} / saem {sorted(sai)[:5]}")
+    jm = pp["jornada_max"] or 8 + 50 / 60
+    check(all(r_["tempo_depois"] is None or r_["tempo_depois"] <= jm + 1e-6
+              for o in pp["operacoes"] if o.get("fechar") for r_ in o["recebem"]),
+          "sem forçar: ninguém recebe linhas acima de 8h50")
+    check(pp["nao_coube"] or pp["cabe"], "o que não coube vai para nao_coube")
 
     # ------------------------------------------------------------ CS01: troca de equipamento
     rs = F.propor(p, cs)

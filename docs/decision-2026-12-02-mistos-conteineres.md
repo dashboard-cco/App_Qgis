@@ -26,3 +26,12 @@ Data: 2026-12-02. Quem decide: o usuário (PM). Base: Roteiro SEI 207354384, ite
 - Escolha do PM: **opção 2**, espalhar pelos dias da semana (frota mais estável; a coleta de parte da área muda de dia).
 - Alternativa recusada: dividir no mesmo dia (mais compactadores naquele dia).
 - Risco: a população de parte da área passa a ter outro dia de coleta; precisa de comunicação.
+
+## 2026-12-02: circuitos distantes da garagem e frota do edital
+- Distante = centroide a mais de **15 km** em linha reta da garagem mais próxima (DL Sul ou DL Sobradinho; 75º percentil do CC01). As coordenadas ficam fora do Git e são passadas em `garagens`.
+- Escolha do PM: **opção 1**. O distante fica **inteiro, com 1 viagem**, e a hora extra é aceita. Só divide se o peso real (RD, 90% dos dias) passar de **14 t por viagem**.
+- Regra permanente do PM: **priorizar a quantidade de veículos do edital (Anexo R)**. Hora extra vem antes de circuito a mais.
+- No ajuste de frota (`planos_adequar_frota`), os distantes entram como `fixos`: não são desfeitos, não recebem linhas nem mudam de turno.
+- `forcar=false`: nenhum circuito passa de **8h50**. O que não couber na frota do edital vira ponto para o órgão, em vez de circuitos de 10 a 11 h.
+- Alternativa recusada: fechar a frota a qualquer custo. Na simulação, isso deu cerca de 440 h/semana de hora extra e circuitos de até 11 h, e desmontou 6 dos 12 distantes.
+- Risco: o noturno do CC01 já usa 26 compactadores e o edital novo dá 17. O déficit vai para o órgão com os números.

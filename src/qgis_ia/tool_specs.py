@@ -392,7 +392,8 @@ TOOLS = {
         "um par por munk (nenhum dia vazio) — equilibrados pelo tempo (6 min por contêiner + "
         "deslocamento pela malha na velocidade da via, até 77 km/h); o porta a porta vira "
         "circuito próprio equilibrado em km com os vizinhos dos mesmos dias; o que passar de "
-        "1,5 × o km típico é dividido em circuitos de outros dias da semana. Grava uma CÓPIA "
+        "1,5 × o km típico é dividido em circuitos de outros dias da semana (distantes da garagem "
+        "ficam inteiros, até 14 t, para seguir a frota do edital). Grava uma CÓPIA "
         "(o original não muda) e valida. Demora alguns minutos com a rede. [grava arquivo]",
         _obj({"gdb_atual": _s("Plano atual, ex.: E:/.../Gdb/CC01.gdb"),
               "saida_gdb": _s("Cópia de saída, ex.: E:/.../Saida/CC01_roteiro2026.gdb"),
@@ -404,6 +405,14 @@ TOOLS = {
               "veiculos_conteiner": _s("Munks para os contêineres (padrão: os livres do "
                                        "edital)"),
               "km_alvo_porta": {"type": "number", "description": "Km típico do porta a porta (padrão: mediana do plano)"},
+              "garagens": {"type": "array", "items": {"type": "string"},
+                           "description": "Garagens em 'lat,lon' (WGS84); com elas, o porta a "
+                                          "porta a mais de km_distante da garagem fica inteiro "
+                                          "(hora extra aceita, frota do edital) e só divide "
+                                          "pelo peso"},
+              "tabela_rd": _s("Planilha de RDs (TabelaPadrão.xlsx): tempo e peso reais por "
+                              "circuito"),
+              "km_distante": _N, "t_viagem_distante": _N,
               "min_por_conteiner": _N, "vel_max_kmh": _N, "sobrescrever": _B},
              ["gdb_atual", "saida_gdb"])),
 

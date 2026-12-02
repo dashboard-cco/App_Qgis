@@ -110,6 +110,32 @@ check(M.deve_espalhar(134, 20, pad, 0) and not M.deve_espalhar(25, 20, pad, 0)
       and not M.deve_espalhar(134, 20, pad[:1], 0) and not M.deve_espalhar(134, 20, pad, None),
       "espalha o porta a porta grande; compactador tem código 0 (regressão)")
 
+# ------------------------------------------------------------ distantes: RD real e frota do edital
+h0 = {"circuitos": {"182408": {"n": 37, "trab": 8.8, "prod": 7.5, "improd": 1.2, "peso": 4.9,
+                               "viagens": 1, "peso_viagem": 7.0, "extra_pct": 60.0}}}
+h1 = M.historico_para_copia(h0, {"porta_a_porta_novos": {182408: 102422},
+                                 "conteineres_por_misto": {"182408": 16},
+                                 "circuitos_conteiner": [{"codigo": 152701, "tempo_min": 240}]})
+check(abs(h1["circuitos"]["102422"]["trab"] - 7.2) < 1e-9
+      and abs(h1["circuitos"]["152701"]["trab"] - 6.0) < 1e-9
+      and h0["circuitos"]["182408"]["trab"] == 8.8 and "102422" not in h0["circuitos"],
+      "código novo herda o RD do misto menos 6 min por contêiner (regressão: frota pelo km)")
+check(M.partes_distante({"peso_viagem": 9.9, "viagens": 1}) == 1
+      and M.partes_distante({"peso_viagem": 15, "viagens": 1}) == 2
+      and M.partes_distante({"peso_viagem": 8, "viagens": 2}) == 2
+      and M.partes_distante(None) == 1 and M.partes_distante({"peso_viagem": 14.0}) == 1,
+      "distante fica inteiro (hora extra aceita) até 14 t; acima, divide pelo peso")
+gs = M.garagens_no_crs([(-15.841141, -47.911221), "-15.657979,-47.784867"],
+                       'PROJCS["SIRGAS 2000 / UTM zone 23S",GEOGCS["SIRGAS 2000",DATUM['
+                       '"Sistema_de_Referencia_Geocentrico_para_las_AmericaS_2000",SPHEROID['
+                       '"GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",'
+                       '0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER['
+                       '"latitude_of_origin",0],PARAMETER["central_meridian",-45],PARAMETER['
+                       '"scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER['
+                       '"false_northing",10000000],UNIT["metre",1]]')
+check(abs(gs[0].x - 188164) < 5 and abs(gs[0].y - 8246473) < 5 and abs(gs[1].x - 201440) < 5,
+      f"garagem em lat/lon no CRS do plano (UTM 23S): {[(g.x, g.y) for g in gs]}")
+
 # ------------------------------------------------------------ CS01 real (190516 misto)
 cs01 = os.path.join(DADOS, "CS01", "Saida", "CS01_edital", "CS01.gdb")
 if os.path.isdir(cs01):
@@ -133,6 +159,8 @@ if os.path.isdir(cs01):
         check(dias_ok, f"cada munk: um diário ou um par alternado (sem dia vazio): {cc}")
         check(all(c["tempo_min"] <= M.JORNADA_UTIL_H * 60 for c in cc),
               f"circuitos de contêiner dentro da jornada útil: {cc}")
+        check(r["frota"] and any(l["edital"] is not None for l in r["frota"]),
+              f"frota da cópia comparada com o edital do lote do original: {r['frota']}")
         check(os.path.isdir(cs01) and not os.path.samefile(cs01, saida), "o original não muda")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

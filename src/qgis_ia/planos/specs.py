@@ -116,6 +116,14 @@ SPECS = {
               "jornada_max": {"type": "number",
                               "description": "limite por circuito ao fechar a frota, em horas "
                                              "(padrão 8.8333 = 8h50)"},
+              "fixos": {"type": "array", "items": {"type": "string"},
+                        "description": "circuitos protegidos (ex.: os 'distantes' de "
+                                       "slu_separar_mistos): não são desfeitos, não recebem "
+                                       "linhas nem mudam de turno"},
+              "forcar": {"type": "boolean",
+                         "description": "ao fechar a frota, aceitar circuitos acima de "
+                                        "jornada_max se ninguém couber (padrão true); false = "
+                                        "o excesso vira ponto para o órgão"},
               "aplicar": {"type": "boolean", "description": "gravar numa cópia do plano"},
               "saida": _s("opcional: caminho da cópia")}, ["plano"])),
     "planos_o_que_falta": (

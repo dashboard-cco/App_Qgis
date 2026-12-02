@@ -57,6 +57,9 @@ DIST_VIZINHO = 1500.0             # porta a porta: vizinhos até 1,5 km
 DIST_ENCOSTA = 50.0               # linha passa ao vizinho que tem linha a até 50 m (1 quadra)
 TOL_EQUILIBRIO = 0.05             # porta a porta: ±5% do km médio
 MAX_MOVIMENTOS = 4000
+KM_DISTANTE = 15.0                # circuito a mais de 15 km (reta) da garagem é "distante"
+T_VIAGEM_DISTANTE = 14.0          # distante: até 14 t por viagem (decisão do PM, 2026-12-02)
+P_PESO_RD = 0.9                   # peso de referência: 90% dos dias abaixo dele
 FATOR_ESPALHAR = 1.5              # porta a porta acima de 1,5 × o km típico é dividido em
                                   # partes de 1 dia cada (decisão do PM, 2026-12-02: opção 2)
 AMOSTRA_M = 15.0                  # amostragem das linhas para refazer os polígonos
@@ -408,6 +411,88 @@ def ponto_no_circuito(p, linhas, area=None):
     return nearest_points(ml, p)[0]
 
 
+# ======================================================================= RD real
+def ler_rd(path, codigos):
+    """RDs reais (TabelaPadrão.xlsx) dos circuitos pedidos, pelo planos/historico.py:
+    {codigo: {trab (h, sem refeição), improd, peso, peso_viagem (t, percentil 90), …}}."""
+    try:
+        from ..planos import historico as H
+    except ImportError:
+        from planos import historico as H
+    circ = H.ler(path)["circuitos"]
+    return {int(c): circ[str(c)] for c in codigos if str(c) in circ}
+
+
+def garagens_no_crs(garagens, wkt):
+    """[(lat, lon)] em WGS84 → [Point] no CRS do plano."""
+    from osgeo import osr
+    src = osr.SpatialReference()
+    src.ImportFromEPSG(4326)
+    src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    dst = osr.SpatialReference()
+    dst.ImportFromWkt(wkt)
+    dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    tr = osr.CoordinateTransformation(src, dst)
+    out = []
+    for g in garagens:
+        lat, lon = (float(x) for x in (g.split(",") if isinstance(g, str) else g))
+        out.append(Point(*tr.TransformPoint(lon, lat)[:2]))
+    return out
+
+
+T_FORA_CIRCUITO_H = 2.0           # garagem, descarga e refeição (7h20 − 5h20 úteis)
+
+
+def historico_para_copia(h, resultado, min_cont=MIN_POR_CONTEINER):
+    """Histórico (planos/historico.ler) válido para a cópia: os códigos novos não estão nos
+    RDs. Porta a porta herda o RD do misto de origem menos o tempo dos contêineres que saíram;
+    circuito de contêiner novo usa o tempo calculado aqui + o tempo fora do circuito.
+    Sem isso o ajuste de frota estima pelo km (5 km/h) e corta os circuitos distantes."""
+    import copy
+    h = copy.deepcopy(h)
+    circ = h["circuitos"]
+    tira = resultado.get("conteineres_por_misto") or {}
+    for c, x in (resultado.get("porta_a_porta_novos") or {}).items():
+        base = circ.get(str(c))
+        if not base:
+            continue
+        d = copy.deepcopy(base)
+        menos = int(tira.get(str(c), tira.get(c, 0)) or 0) * min_cont / 60
+        for k in ("trab", "prod"):
+            if d.get(k) is not None:
+                d[k] = max(0.5, d[k] - menos)
+        circ[str(x)] = d
+    for n in resultado.get("circuitos_conteiner") or []:
+        circ.setdefault(str(n["codigo"]), {
+            "n": 0, "trab": n["tempo_min"] / 60 + T_FORA_CIRCUITO_H, "prod": n["tempo_min"] / 60,
+            "improd": T_FORA_CIRCUITO_H, "peso": None, "viagens": 1, "peso_viagem": None,
+            "extra_pct": 0.0})
+    return h
+
+
+def frota_edital(gdb_atual, saida_gdb):
+    """Veículos por tipo e turno da cópia × edital (planos/frota.comparar, que conta um
+    veículo para dois circuitos do mesmo turno sem horários sobrepostos). Serviço e lote
+    vêm do plano original (o nome da cópia pode não ter o número do lote no fim)."""
+    try:
+        from ..planos import estrutura, frota as F, perfil
+    except ImportError:
+        from planos import estrutura, frota as F, perfil
+    p = perfil.perfil_slu_df()
+    r = F.comparar(p, saida_gdb, servicos=estrutura.servicos_do_arquivo(p, gdb_atual),
+                   lote=F.lote_do_arquivo(p, gdb_atual))
+    return [{k: l.get(k) for k in ("codigo", "nome", "turno", "plano", "edital", "situacao")}
+            for l in r["linhas"] if l.get("categoria") == "equipamento"]
+
+
+def partes_distante(rd, t_viagem=T_VIAGEM_DISTANTE):
+    """Circuito distante (decisão do PM, opção 1): fica inteiro mesmo com hora extra, para
+    seguir a frota do edital; só divide se o peso passar de t_viagem. Sem RD: inteiro."""
+    if not rd or not rd.get("peso_viagem"):
+        return 1
+    return max(1, math.ceil(rd["peso_viagem"] * rd.get("viagens", 1) / t_viagem - 1e-9))
+
+
 def deve_espalhar(km, alvo_km, padroes, equip):
     """Porta a porta grande (> FATOR_ESPALHAR × o típico) com outro dia possível. O código
     do compactador é 0: "sem equipamento" é None, não 0."""
@@ -538,8 +623,9 @@ def _pico_por_dia(pols, equip, turno="Diurno"):
 def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None, vias_osm=None,
                        rede_camada="ArquivoRua", sentidos=None, servico=None, lote=None,
                        veiculos_conteiner=None, min_por_conteiner=MIN_POR_CONTEINER,
-                       vel_max_kmh=VEL_MAX_KMH, km_alvo_porta=None, sobrescrever=False,
-                       validar=True):
+                       vel_max_kmh=VEL_MAX_KMH, km_alvo_porta=None, garagens=None,
+                       tabela_rd=None, km_distante=KM_DISTANTE,
+                       t_viagem_distante=T_VIAGEM_DISTANTE, sobrescrever=False, validar=True):
     """Separa os circuitos mistos (Roteiro SLU 2026) numa cópia do plano. Ver o módulo."""
     servico, lote = slu._servico_lote_de_gdb(gdb_atual, servico, lote)
     if servico not in TS_PORTA:
@@ -636,6 +722,15 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
     alvo_km = km_alvo_porta or (kms_porta[len(kms_porta) // 2] if kms_porta else None)
     cargas = {}
     espalhados = []
+    distantes = []
+    pts_gar = []
+    if garagens:
+        ds0 = gdal.OpenEx(gdb_atual, gdal.OF_VECTOR)
+        pts_gar = garagens_no_crs(garagens, ds0.GetLayerByName(
+            "lm_area_circuito_planejado").GetSpatialRef().ExportToWkt())
+        ds0 = None
+    rd = ler_rd(tabela_rd, mistos) if tabela_rd else {}
+    n_cont = Counter(a["codigo_circuito"] for _, a in cts)
     for c in mistos:
         g0, a0 = por_cod[c]
         x = novo_cod[c]
@@ -664,13 +759,25 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
                 linhas_finais[k] = [g for g, d, _ in v if d != 1]
         km_x = _km(grupo[x])
         pads = padroes_dias(_dias(a0))
-        if deve_espalhar(km_x, alvo_km, pads, eq_porta):
+        dist_km = min(g0.centroid.distance(p) for p in pts_gar) / 1000 if pts_gar else None
+        k_forcado = None
+        if dist_km is not None and dist_km > km_distante:
+            r_c = rd.get(c)
+            k_forcado = min(len(pads), partes_distante(r_c, t_viagem=t_viagem_distante))
+            sem_cont = (r_c["trab"] - n_cont.get(c, 0) * min_por_conteiner / 60
+                        if r_c and r_c.get("trab") else None)
+            distantes.append({"misto": c, "porta_a_porta": x, "km_garagem": round(dist_km, 1),
+                              "km": round(km_x, 1), "partes": k_forcado, "rd": r_c,
+                              "horas_sem_conteiner": round(sem_cont, 1) if sem_cont else None})
+        if k_forcado == 1:
+            pass
+        elif k_forcado or deve_espalhar(km_x, alvo_km, pads, eq_porta):
             turno = a0.get("turno") or "Diurno"
             if turno not in cargas:
                 cargas[turno] = _carga_por_dia(
                     [(g, a | {"id_tipo_equipamento": eq_porta}) if c in mistos else (g, a)
                      for c, (g, a) in por_cod.items() if c not in pontos_ant], eq_porta, turno)
-            k = min(len(pads), max(2, round(km_x / alvo_km)))
+            k = k_forcado or min(len(pads), max(2, round(km_x / alvo_km)))
             partes = dividir_linhas(grupo[x], k)
             dias_p = escolher_dias(len(partes), pads, cargas[turno])
             cods = [x] + [_codigo_livre(usados, str(x)[0], ts_porta, str(x)[2:4])
@@ -691,6 +798,16 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
             avisos.append(f"{x} ({km_x:.0f} km, {E.frequencia_texto(_dias(a0))}) dividido em "
                           f"{len(partes)} circuitos em dias diferentes: {cods}.")
 
+    jornada_h = JORNADA_UTIL_H + 2.0          # útil + garagem/descarga/refeição (7h20)
+    extra = [d for d in distantes if d["partes"] == 1 and (d["horas_sem_conteiner"] or 0) > jornada_h]
+    if distantes:
+        avisos.append(f"{len(distantes)} porta a porta distante(s) (> {km_distante:.0f} km da "
+                      f"garagem) dimensionado(s) pelo peso real até {t_viagem_distante:.0f} t: "
+                      f"{sum(1 for d in distantes if d['partes'] == 1)} inteiro(s).")
+    if extra:
+        avisos.append("Hora extra aceita para seguir a frota do edital (dia real do RD sem os "
+                      "contêineres): " + ", ".join(f"{d['porta_a_porta']} {d['horas_sem_conteiner']} h"
+                                                   for d in extra) + ".")
     # ------------------------------------------------ circuitos de contêiner
     novos = []
     meio = Counter(str(a["codigo_circuito"])[2:4] for _, a in cts).most_common(1)
@@ -741,12 +858,19 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
            "mistos": len(mistos), "ponto_a_ponto_antes": len(pontos_ant),
            "conteineres": len(cts), "munks": munk, "porta_a_porta_novos": novo_cod,
            "equilibrio_porta_a_porta": equilibrio, "km_tipico_porta_a_porta": alvo_km,
-           "porta_a_porta_espalhados": len(espalhados),
+           "porta_a_porta_espalhados": len(espalhados), "distantes": distantes,
+           "conteineres_por_misto": {str(c): n_cont.get(c, 0) for c in mistos},
            "pontos_inicio_fim_ajustados": pontos_ajustados,
            "circuitos_conteiner": [{k: n[k] for k in ("codigo", "munk", "conteineres",
                                                       "tempo_min")}
                                    | {"dias": E.frequencia_texto(n["dias"])} for n in novos],
            "avisos": avisos}
+    out["frota"] = frota_edital(gdb_atual, saida_gdb)
+    excede = [f"{l['nome']} {l['turno']}: {l['plano']} no plano × {l['edital']} no edital"
+              for l in out["frota"] if l["situacao"] == "excede"]
+    if excede:
+        avisos.append("Veículos acima do edital (prioridade: seguir a frota do edital; rode o "
+                      "ajuste de frota nesta cópia): " + "; ".join(excede) + ".")
     if validar:
         v = slu.slu_validar_gdb(saida_gdb)
         out["validacao"] = {"erros": v["erros"], "avisos": v["avisos"],

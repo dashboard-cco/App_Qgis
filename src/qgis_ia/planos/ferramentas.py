@@ -227,7 +227,7 @@ def planos_adequar_frota(plano, metodo="auto", distancia=1500, max_receptores=3,
                          outra_regiao=False, aplicar=False, saida="", historico="",
                          horarios=True, mudar_turno=True, equipar=None, desdobrar=None,
                          equip_desdobrar="", redimensionar=None, fechar=None,
-                         jornada_max=None):
+                         jornada_max=None, fixos=None, forcar=True):
     """Proposta (ou gravação numa cópia) para o plano ficar como o edital pede: horários,
     turnos, frota e — com histórico de operação — jornada e desdobramento."""
     from . import frota
@@ -265,11 +265,12 @@ def planos_adequar_frota(plano, metodo="auto", distancia=1500, max_receptores=3,
                       equipar=equipar, desdobrar=desdobrar or "",
                       equip_desdobrar=equip_desdobrar,
                       redimensionar=bool(redimensionar) and hist is not None,
-                      fechar=bool(fechar) and hist is not None, jornada_max=jornada_max)
+                      fechar=bool(fechar) and hist is not None, jornada_max=jornada_max,
+                      fixos=fixos or [], forcar=bool(forcar))
     resumo = {k: pr[k] for k in ("plano", "servicos", "lote", "cabe", "nao_coube", "depois",
                                  "jornada", "historico", "horarios", "mudancas_turno",
                                  "acima_jornada", "equipados", "pontos",
-                                 "horas_a_mais", "jornada_max")}
+                                 "horas_a_mais", "jornada_max", "fixos")}
     resumo["desdobramentos"] = [{k: v for k, v in nv.items() if k != "origens"}
                                 | {"origens": [{k: o[k] for k in ("circuito", "inteiro", "turno",
                                                                   "km", "tempo_antes",
