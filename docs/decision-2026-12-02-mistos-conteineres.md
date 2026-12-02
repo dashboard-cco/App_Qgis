@@ -35,3 +35,4 @@ Data: 2026-12-02. Quem decide: o usuário (PM). Base: Roteiro SEI 207354384, ite
 - `forcar=false`: nenhum circuito passa de **8h50**. O que não couber na frota do edital vira ponto para o órgão, em vez de circuitos de 10 a 11 h.
 - Alternativa recusada: fechar a frota a qualquer custo. Na simulação, isso deu cerca de 440 h/semana de hora extra e circuitos de até 11 h, e desmontou 6 dos 12 distantes.
 - Risco: o noturno do CC01 já usa 26 compactadores e o edital novo dá 17. O déficit vai para o órgão com os números.
+- **Revisão do PM (mesmo dia):** "o P1 deve bater com o edital, pode estourar as horas". No P1, o ajuste usa `fechar=true` e `forcar=true`, e os distantes continuam `fixos`. Resultado no CC01: 32/17/10, como no edital. O custo é cerca de 388 h/semana de hora extra e 27 circuitos acima de 8h50 (12 noturnos perto de 11 h, terminando por volta das 04h). As horas vão para o órgão como "Horas a mais por falta de caminhões" e "Circuitos acima da jornada".
