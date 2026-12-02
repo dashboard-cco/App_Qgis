@@ -125,7 +125,8 @@ check(M.partes_distante({"peso_viagem": 9.9, "viagens": 1}) == 1
       and M.partes_distante({"peso_viagem": 8, "viagens": 2}) == 2
       and M.partes_distante(None) == 1 and M.partes_distante({"peso_viagem": 14.0}) == 1,
       "distante fica inteiro (hora extra aceita) até 14 t; acima, divide pelo peso")
-gs = M.garagens_no_crs([(-15.841141, -47.911221), "-15.657979,-47.784867"],
+# pontos genéricos (as garagens reais ficam fora do Git)
+gs = M.garagens_no_crs([(-15.8, -47.9), "-15.7,-47.8"],
                        'PROJCS["SIRGAS 2000 / UTM zone 23S",GEOGCS["SIRGAS 2000",DATUM['
                        '"Sistema_de_Referencia_Geocentrico_para_las_AmericaS_2000",SPHEROID['
                        '"GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",'
@@ -133,7 +134,7 @@ gs = M.garagens_no_crs([(-15.841141, -47.911221), "-15.657979,-47.784867"],
                        '"latitude_of_origin",0],PARAMETER["central_meridian",-45],PARAMETER['
                        '"scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER['
                        '"false_northing",10000000],UNIT["metre",1]]')
-check(abs(gs[0].x - 188164) < 5 and abs(gs[0].y - 8246473) < 5 and abs(gs[1].x - 201440) < 5,
+check(abs(gs[0].x - 189304) < 5 and abs(gs[0].y - 8251045) < 5 and abs(gs[1].x - 199878) < 5,
       f"garagem em lat/lon no CRS do plano (UTM 23S): {[(g.x, g.y) for g in gs]}")
 
 # ------------------------------------------------------------ CS01 real (190516 misto)
