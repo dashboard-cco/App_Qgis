@@ -110,6 +110,7 @@ class Rede:
                 if a["ID"] is not None:
                     sentido[a["ID"]] = a[campo_sentido]
         self.geom, self.u, self.v, self.comp, self.sent = [], [], [], [], []
+        self.ids = []            # ID do trecho na rede (para juntar velocidade, endereço…)
         self.no_xy = {}
         nos = {}
 
@@ -128,6 +129,7 @@ class Rede:
             if ln.geom_type != "LineString":
                 ln = LineString([c for p in partes for c in p.coords])
             self.geom.append(ln)
+            self.ids.append(a["ID"])
             self.u.append(no(ln.coords[0]))
             self.v.append(no(ln.coords[-1]))
             self.comp.append(ln.length)

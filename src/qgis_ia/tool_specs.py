@@ -385,6 +385,26 @@ TOOLS = {
                                     "(padrão 1500)")},
              ["gdb_atual", "rede_gdb", "regioes", "pasta_saida"])),
 
+    "slu_separar_mistos": (
+        "Separa os circuitos MISTOS de um plano de coleta (CC0X/CS0X .gdb), como pede o "
+        "Roteiro SLU 2026 (item 2.4.3): os contêineres viram circuitos de munk só de "
+        "contêineres — diários continuam diários; os demais em pares seg-qua-sex / ter-qui-sáb, "
+        "um par por munk (nenhum dia vazio) — equilibrados pelo tempo (6 min por contêiner + "
+        "deslocamento pela malha na velocidade da via, até 77 km/h); o porta a porta vira "
+        "circuito próprio equilibrado em km com os vizinhos dos mesmos dias. Grava uma CÓPIA "
+        "(o original não muda) e valida. Demora alguns minutos com a rede. [grava arquivo]",
+        _obj({"gdb_atual": _s("Plano atual, ex.: E:/.../Gdb/CC01.gdb"),
+              "saida_gdb": _s("Cópia de saída, ex.: E:/.../Saida/CC01_roteiro2026.gdb"),
+              "rede_gdb": _s("Rede viária (RedeNetworkAnalyst.gdb); sem ela, linha reta"),
+              "rede_camada": _s("Camada da rede (padrão ArquivoRua)"),
+              "sentidos": _s("GeoPackage com ID e sentido_proposto (ArquivoRua.gpkg)"),
+              "vias_osm_match": _s("ArquivoRua_OSM_Sentidos_Propostos.gpkg (ID → osm_id)"),
+              "vias_osm": _s("vias_osm_referencia.gpkg (maxspeed e highway do OSM)"),
+              "veiculos_conteiner": _s("Munks para os contêineres (padrão: os livres do "
+                                       "edital)"),
+              "min_por_conteiner": _N, "vel_max_kmh": _N, "sobrescrever": _B},
+             ["gdb_atual", "saida_gdb"])),
+
     "slu_planilha_soltura": (
         "Gera a planilha de soltura (.xlsx) de um plano de coleta: veículo, placa, horário e "
         "circuito por dia e turno. Dimensiona a frota pelos circuitos (cada circuito com "

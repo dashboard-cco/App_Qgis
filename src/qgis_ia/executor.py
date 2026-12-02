@@ -3,7 +3,7 @@
 Executor - Executa planos JSON no QGIS (sandbox seguro)
 """
 import traceback
-from .actions import layers, processing, layout, expressions, slu, redesenho, soltura
+from .actions import layers, processing, layout, expressions, slu, redesenho, soltura, mistos
 
 
 ACTIONS = {
@@ -51,6 +51,7 @@ ACTIONS = {
 # Planos de Serviço SLU-DF (Anexo G do edital)
 ACTIONS.update(slu.TOOLS)
 ACTIONS.update(redesenho.TOOLS)
+ACTIONS.update(mistos.TOOLS)
 ACTIONS.update(soltura.TOOLS)
 
 

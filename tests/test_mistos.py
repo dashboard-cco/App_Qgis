@@ -1,0 +1,108 @@
+# -*- coding: utf-8 -*-
+"""
+Separar circuitos mistos (Roteiro SLU 2026): funções puras + o CS01 real (cópia; sem rede
+viária, para o teste ser rápido — a rede só muda o tempo entre contêineres).
+
+    "C:\\Program Files\\QGIS 3.44.15\\bin\\python-qgis-ltr.bat" tests\\test_mistos.py
+"""
+import os
+import shutil
+import sys
+import tempfile
+from collections import Counter
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+DADOS = os.environ.get("APP_QGIS_DADOS") or os.path.join(AQUI, "..", "..", "..", "Brasilia")
+PLUGIN = os.path.join(AQUI, "..", "src", "qgis_ia")
+sys.path.insert(0, PLUGIN)
+sys.path.insert(0, os.path.join(PLUGIN, "actions"))
+
+import numpy as np  # noqa: E402
+from shapely.geometry import LineString, Polygon  # noqa: E402
+
+import mistos as M  # noqa: E402
+
+FALHAS = []
+
+
+def check(cond, msg):
+    if not cond:
+        FALHAS.append(msg)
+        print("FALHOU:", msg)
+
+
+# ------------------------------------------------------------ velocidade da via
+check(M.kmh_texto("60") == 60 and M.kmh_texto("40 km/h") == 40 and M.kmh_texto("") is None
+      and M.kmh_texto("BR:urban") is None, "maxspeed do OSM em número")
+check(M.velocidade_kmh("110", "trunk") == 77.0, "teto de 77 km/h do caminhão")
+check(M.velocidade_kmh(None, "residential") == 30 and M.velocidade_kmh(None, "primary") == 60
+      and M.velocidade_kmh(None, None) == M.VEL_SEM_TIPO_KMH, "sem maxspeed: limite do CTB")
+
+# ------------------------------------------------------------ divisão equilibrada (sem rede)
+rng = np.random.default_rng(7)
+# dois bairros: um denso (perto) e um espalhado — mesma quantidade não é mesmo tempo
+xy = np.vstack([rng.uniform(0, 600, (40, 2)), rng.uniform(3000, 9000, (20, 2))])
+T = M.Tempos(xy)
+grupos = M.particionar(list(range(len(xy))), T, 4)
+tempos = [M.tempo_circuito_min(g, T) for g in grupos]
+check(sorted(sum(grupos, [])) == list(range(len(xy))), "cada contêiner em exatamente 1 grupo")
+check(max(tempos) - min(tempos) <= 0.25 * np.mean(tempos),
+      f"grupos equilibrados pelo tempo (até 25% da média): {[round(t) for t in tempos]}")
+n_cont = [len(g) for g in grupos]
+check(max(n_cont) != min(n_cont), f"quantidade diferente onde a distância pesa: {n_cont}")
+pares = M.parear(grupos, T)
+check(len(pares) == 2 and sorted(sum(([a, b] for a, b in pares), [])) == [0, 1, 2, 3],
+      f"pares de grupos para cada munk (SQS + TQS): {pares}")
+r = M.ordem_rota([0, 1, 2, 3, 4], M.Tempos([[0, 0], [100, 0], [50, 0], [300, 0], [200, 0]]))
+check(r in ([0, 2, 1, 4, 3], [3, 4, 1, 2, 0]), f"rota sem vai e volta: {r}")
+
+check(M.prefixo_nome("Asa Sul 190516 D1", 190516) == "Asa Sul"
+      and M.prefixo_nome("190516 D1", 190516) is None
+      and M.prefixo_nome("Cruzeiro 1", 190516) is None, "prefixo do nome (Asa Norte/Sul)")
+
+# ------------------------------------------------------------ porta a porta: equilíbrio em km
+lin = lambda x0, x1: LineString([(x0, 0), (x1, 0)])
+grande = [(lin(i * 100, i * 100 + 100), 0, i) for i in range(30)]          # 3 km
+pequeno = [(lin(3000 + i * 100, 3100 + i * 100), 0, 100 + i) for i in range(10)]  # 1 km
+circs = {"A": list(grande), "B": list(pequeno)}
+mov = M.equilibrar_porta(circs)
+kms = {k: M._km(v) for k, v in circs.items()}
+check(abs(kms["A"] - kms["B"]) <= 0.25 and kms["A"] <= 2.0 * 1.05 + 1e-9 and len(mov) >= 9 and all(c == "B" for c in mov.values()),
+      f"porta a porta: linhas da divisa passam para o vizinho menor ({kms}, {len(mov)})")
+areas = M.repartir_area(Polygon([(-50, -50), (4050, -50), (4050, 50), (-50, 50)]),
+                        {k: [g for g, _, _ in v] for k, v in circs.items()})
+check(all(a.is_valid for a in areas.values()) and areas["A"].intersection(areas["B"]).area < 1
+      and all(areas[k].buffer(0.5).contains(g) for k, v in circs.items() for g, _, _ in v),
+      "polígonos refeitos sem sobreposição e contendo as linhas de cada circuito")
+
+# ------------------------------------------------------------ CS01 real (190516 misto)
+cs01 = os.path.join(DADOS, "CS01", "Saida", "CS01_edital", "CS01.gdb")
+if os.path.isdir(cs01):
+    tmp = tempfile.mkdtemp(prefix="qgisia_mistos_")
+    try:
+        saida = os.path.join(tmp, "CS01_roteiro2026.gdb")
+        r = M.slu_separar_mistos(cs01, saida)
+        check(r["mistos"] == 1 and r["porta_a_porta_novos"] == {190516: 110516},
+              f"190516 vira o porta a porta 110516: {r['porta_a_porta_novos']}")
+        regras = r["validacao"]["por_regra"]
+        check(not any(k in regras for k in ("erro:circuito_misto", "erro:inicio_fim_conteiner",
+                                            "erro:linha_ponto_a_ponto", "erro:nome_circuito")),
+              f"cópia sem erro do Roteiro 2026: {regras}")
+        check(r["validacao"]["erros"] == 0, f"CS01 sem erros: {regras}")
+        cc = r["circuitos_conteiner"]
+        check(sum(c["conteineres"] for c in cc) == r["conteineres"] == 74,
+              f"os 74 contêineres do 190516 em circuitos ponto a ponto: {cc}")
+        por_munk = Counter(c["munk"] for c in cc)
+        dias_ok = all(c["dias"].startswith("Segunda, Terça") or por_munk[c["munk"]] == 2
+                      for c in cc)
+        check(dias_ok, f"cada munk: um diário ou um par alternado (sem dia vazio): {cc}")
+        check(all(c["tempo_min"] <= M.JORNADA_UTIL_H * 60 for c in cc),
+              f"circuitos de contêiner dentro da jornada útil: {cc}")
+        check(os.path.isdir(cs01) and not os.path.samefile(cs01, saida), "o original não muda")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+else:
+    print("(sem os dados do CS01: parte real pulada)")
+
+print("OK" if not FALHAS else f"{len(FALHAS)} FALHA(S)")
+sys.exit(1 if FALHAS else 0)
