@@ -86,10 +86,13 @@ def _emparelhar(G, impares):
     return pares
 
 
-def rota(rede, idx, inicio=None, a_pe=False):
+def rota(rede, idx, inicio=None, a_pe=False, por_sarjeta=False):
     """Percurso do circuito com as vias `idx` (índices de rede.segs).
     Devolve {"passos": [(seg, de, para, servico?)], "km_servico", "km_deslocamento",
-    "contramao_km"}."""
+    "contramao_km"}. por_sarjeta: varrição com 1 varredor — cada via é percorrida duas
+    vezes, uma em cada sentido (em cada passagem, a sarjeta de um lado)."""
+    if por_sarjeta:
+        return _rota_sarjeta(rede, idx, inicio)
     segs = rede.segs
     R = nx.MultiGraph()
     for i in idx:
@@ -202,6 +205,86 @@ def _euler(R, ini, segs, a_pe=False):
             u, v, sg, serv = info[k]
             y = v if x == u else u
             pilha.append((y, (sg, x, y, serv)))
+        else:
+            pilha.pop()
+            if chegada:
+                saida.append(chegada)
+    saida.reverse()
+    return saida
+
+
+def _rota_sarjeta(rede, idx, inicio=None):
+    """Varrição por sarjeta (Roteiro SLU 2026, 1 varredor por circuito): cada via vira dois
+    arcos, um em cada sentido; em cada passagem o varredor varre a sarjeta do lado esquerdo
+    de quem anda, e na volta pela mesma via, a do outro lado. Com os dois sentidos, todo
+    cruzamento tem tantas entradas quanto saídas, então existe um percurso fechado que passa
+    por todas as sarjetas sem andar à toa (só para ligar partes soltas do circuito)."""
+    segs = rede.segs
+    D = nx.MultiDiGraph()
+    for i in idx:
+        s = segs[i]
+        if s["u"] == s["v"]:
+            continue
+        D.add_edge(s["u"], s["v"], seg=i, servico=True)
+        D.add_edge(s["v"], s["u"], seg=i, servico=True)
+    if D.number_of_edges() == 0:
+        return {"passos": [], "km_servico": 0.0, "km_deslocamento": 0.0, "contramao_km": 0.0}
+    G = rede.sub(list(D.nodes))
+    comps = sorted(nx.weakly_connected_components(D), key=len, reverse=True)
+    principal = set(comps[0])
+    resto = [set(c) for c in comps[1:]]
+    ilhas = []
+    while resto:
+        alvo = set().union(*resto)
+        fontes = [n for n in principal if n in G]
+        cam = None
+        if fontes:
+            dist, cams = nx.multi_source_dijkstra(G, fontes, weight="w")
+            cands = [(dist[n], n) for n in alvo if n in dist]
+            if cands:
+                cam = cams[min(cands)[1]]
+        if cam is None:
+            ilhas.extend(resto)                # sem ligação na malha: percorridas à parte
+            break
+        for a, b in zip(cam[:-1], cam[1:]):    # ida e volta sem varrer (deslocamento)
+            sg = rede.S[a][b]["seg"]
+            D.add_edge(a, b, seg=sg, servico=False)
+            D.add_edge(b, a, seg=sg, servico=False)
+        junto = next(c for c in resto if cam[-1] in c)
+        principal |= junto | set(cam)
+        resto.remove(junto)
+    nos = [n for n in principal]
+    if inicio is not None:
+        arr = np.array(nos)
+        ini = nos[int(np.argmin((arr[:, 0] - inicio[0]) ** 2 + (arr[:, 1] - inicio[1]) ** 2))]
+    else:
+        ini = nos[0]
+    passos = _euler_dirigido(D.subgraph(principal), ini)
+    for c in ilhas:
+        passos += _euler_dirigido(D.subgraph(c), next(iter(c)))
+    km_s = sum(segs[p[0]]["km"] for p in passos if p[3])
+    km_d = sum(segs[p[0]]["km"] for p in passos if not p[3])
+    return {"passos": passos, "km_servico": km_s, "km_deslocamento": km_d, "contramao_km": 0.0}
+
+
+def _euler_dirigido(D, ini):
+    """Circuito euleriano (Hierholzer) num grafo dirigido balanceado; evita voltar pela
+    mesma via logo em seguida (só em rua sem saída) e prefere varrer a deslocar."""
+    saidas = defaultdict(list)
+    for u, v, k, d in D.edges(keys=True, data=True):
+        saidas[u].append((u, v, k, d["seg"], d["servico"]))
+    usados = set()
+    pilha = [(ini, None)]
+    saida = []
+    while pilha:
+        x, chegada = pilha[-1]
+        lst = [e for e in saidas[x] if (e[0], e[1], e[2]) not in usados]
+        saidas[x] = lst
+        if lst:
+            veio = chegada[0] if chegada else None
+            e = min(lst, key=lambda e: (e[3] == veio, not e[4]))
+            usados.add((e[0], e[1], e[2]))
+            pilha.append((e[1], (e[3], e[0], e[1], e[4])))
         else:
             pilha.pop()
             if chegada:

@@ -54,6 +54,8 @@ CAMPOS = {
         ("varredores", "Varredores (total)", int),
         ("km_mes", "Quantidade do edital (km/mês)", float),
         ("lados", "Sarjetas por via (2 = o km do edital é de sarjeta, os dois lados; 1 = km de via)", int),
+        ("m_por_varredor", "Metros de sarjeta por varredor/dia (Roteiro SLU: 4000; 0 = pelo km do "
+                           "edital ÷ equipes)", float),
         ("dias_mes", "Dias de trabalho por mês", int),
         ("dias_semana", "Dias de trabalho por semana", int),
         ("diaria_em", "Varrição diária nos bairros com o nome", str),
@@ -168,6 +170,9 @@ def tipo_servico(nome):
 # carga de uma viagem do compactador (decisão do usuário, 2026-12-02)
 T_VIAGEM_CONVENCIONAL = 8.0
 T_VIAGEM_SELETIVA = 4.0
+# Roteiro SLU 2026 (item 2.5.5): ~4.000 m de sarjeta por varredor; 1 varredor por circuito,
+# que vai varrendo o lado esquerdo e volta pelo direito (usuário, 2026-12-02)
+M_SARJETA_VARREDOR = 4000.0
 
 
 def eh_slu(p):
@@ -234,6 +239,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
             eq = max(1, round(varr / 8)) if varr else 1
         return {"tipo": "varricao", "equipes": eq, "varredores": varr or eq * 6,
                 "km_mes": quantidade(qtds, s.get("nome"), ("km",)) or 0.0, "lados": 2,
+                "m_por_varredor": M_SARJETA_VARREDOR if eh_slu(p) else 0.0,
                 "dias_mes": 30 if domingo else 26, "dias_semana": 7 if domingo else 6,
                 "diaria_em": "centro", "frequencia": "semanal"}
     if tipo == "varricao_mec":
@@ -276,6 +282,13 @@ def resumo_parametros(par):
                        f"{float(par['t_mes']) / 30 / max(1, v):.1f} t por veículo-turno."
                        .replace(",", "."))
         return lin
+    if t == "varricao" and float(par.get("m_por_varredor") or 0) > 0:
+        m = float(par["m_por_varredor"])
+        la = _lados(par)
+        return [f"1 varredor por circuito: {m / 1000:.1f} km de sarjeta por dia"
+                + (f" = {m / 1000 / la:.1f} km de rua, indo por um lado e voltando pelo outro."
+                   if la == 2 else "."),
+                f"{par['varredores']} varredores → {par['varredores']} circuitos por dia."]
     if t == "varricao":
         kd = float(par["km_mes"]) / max(1, int(par["dias_mes"]))
         ke = kd / max(1, int(par["equipes"]))

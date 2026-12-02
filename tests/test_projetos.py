@@ -7,6 +7,7 @@ Usa cópia de Gdb/VE01.gdb (o original não muda).
 """
 import faulthandler
 import os
+from collections import Counter
 import shutil
 import sys
 import tempfile
@@ -643,6 +644,37 @@ try:
         from shapely.geometry import Point as _Pt
         ini_ok = ini_ok and c_["vias_geom"].distance(_Pt(p0)) < 1.0
     check(ini_ok, "varrição: o percurso começa numa rua do circuito")
+    # Roteiro SLU 2026 (2.5.5): 1 varredor por circuito, ~4 km de sarjeta, ida por um lado e
+    # volta pelo outro (cada rua nos dois sentidos, sem andar à toa)
+    check(pv["m_por_varredor"] == 0
+          and DMZ.padrao(dict(ps, contrato={"numero": "90005/2026"}), "1.6", "1",
+                         qtds=qt)["m_por_varredor"] == 4000.0,
+          "4.000 m por varredor só no contrato do SLU")
+    pvs = dict(pv, m_por_varredor=4000.0, lados=2)
+    plv = SZ.planejar(TT, "varricao", pvs)
+    check(abs(plv["cap_km"] - 2.0) < 1e-9 and plv["slots"] == 8,
+          f"1 varredor por circuito: 2 km de rua (4 km de sarjeta), 8 circuitos/dia "
+          f"({plv['cap_km']} km, {plv['slots']})")
+    import roteirizacao as RTZ
+    rede_t = RTZ.Rede(TT.segs)
+    idx_v = cv[0]["idx"]
+    rs_ = RTZ.rota(rede_t, idx_v, None, a_pe=True, por_sarjeta=True)
+    ps_ = rs_["passos"]
+    vezes = Counter((p_[0], p_[1]) for p_ in ps_ if p_[3])
+    km_rua = sum(TT.segs[i]["km"] for i in idx_v)
+    check(all(vezes[(i, TT.segs[i]["u"])] == 1 and vezes[(i, TT.segs[i]["v"])] == 1
+              for i in idx_v if TT.segs[i]["u"] != TT.segs[i]["v"]),
+          "por sarjeta: cada rua uma vez em cada sentido (os dois lados)")
+    check(abs(rs_["km_servico"] - 2 * km_rua) < 1e-6
+          and all(q1[2] == q2[1] for q1, q2 in zip(ps_[:-1], ps_[1:]))
+          and ps_[0][1] == ps_[-1][2],
+          f"por sarjeta: percurso contínuo e fechado, varrendo 2× o km de rua "
+          f"({rs_['km_servico']:.2f} de {2 * km_rua:.2f})")
+    import networkx as _nx
+    G_v = _nx.Graph([(TT.segs[i]["u"], TT.segs[i]["v"]) for i in idx_v])
+    if _nx.is_connected(G_v):
+        check(rs_["km_deslocamento"] == 0,
+              f"por sarjeta: circuito ligado sem andar sem varrer ({rs_['km_deslocamento']:.2f})")
     # divisas dos circuitos: nas vias, no limite do município ou na divisa do bairro
     from shapely.ops import unary_union as _uu2
     divisas = _uu2([s_["geom"] for s_ in TT.segs] + [TT.limite.boundary]

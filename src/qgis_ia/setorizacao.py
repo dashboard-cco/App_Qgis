@@ -98,6 +98,14 @@ def por_slot(freq, dias_semana):
     return {"diaria": 1, "trissemanal": 2, "bissemanal": 3}.get(freq, 1)
 
 
+def por_varredor(par):
+    """Metros de sarjeta por varredor (Roteiro SLU 2026); 0 = regra antiga (km ÷ equipes)."""
+    try:
+        return max(0.0, float(par.get("m_por_varredor") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def viagens_por_circuito(par):
     """Roteiro SLU 2026 (item 2.4.5): cada circuito de coleta é coletado em 1 viagem; o
     veículo faz tantos circuitos por turno quanto as viagens. Devolve quantos circuitos um
@@ -340,12 +348,18 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
         slots = int(par["veiculos_diurno"]) + int(par["veiculos_noturno"])
         ds = int(par["dias_semana"])
     elif tipo == "varricao":
-        # o km do edital é de sarjeta: cada via tem `lados` sarjetas (2 = os dois lados)
-        cap_km = float(par["km_mes"]) / max(1, int(par["dias_mes"])) / max(1, int(par["equipes"])) \
-            / lados(par)
         cap_t, t_dia = 1.0, 0.0
-        slots = int(par["equipes"])
         ds = int(par["dias_semana"])
+        if por_varredor(par):
+            # Roteiro SLU (2.5.5): 1 varredor por circuito, ~4 km de sarjeta (= 2 km de rua
+            # com os dois lados); um circuito por varredor por dia
+            cap_km = por_varredor(par) / 1000.0 / lados(par)
+            slots = max(1, int(par["varredores"]))
+        else:
+            # o km do edital é de sarjeta: cada via tem `lados` sarjetas (2 = os dois lados)
+            cap_km = float(par["km_mes"]) / max(1, int(par["dias_mes"])) \
+                / max(1, int(par["equipes"])) / lados(par)
+            slots = int(par["equipes"])
     elif tipo == "varricao_mec":
         cap_km = float(par["km_mes"]) / max(1, int(par["dias_mes"])) / max(1, int(par["maquinas"])) \
             / lados(par)
@@ -1508,8 +1522,10 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
                 rede = RT.Rede(T.segs)
             ini = inicio_padrao(T)
             a_pe = tipo == "varricao"
+            # 1 varredor por circuito com 2 sarjetas: cada rua na ida (um lado) e na volta
+            sarjeta = a_pe and bool(por_varredor(plano["par"])) and lados(plano["par"]) == 2
             dup = 0
-            if tipo == "varricao":
+            if tipo == "varricao" and not por_varredor(plano["par"]):
                 dup = max(1, int(plano["par"]["varredores"]) // max(1, int(plano["par"]["equipes"])) // 2)
             for k, ci in enumerate(circ):
                 if cancelado and cancelado():
@@ -1518,7 +1534,7 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
                     progresso(f"Ordem de passagem {c}: circuito {k + 1}/{len(circ)}…", k, len(circ))
                 if a_pe:      # a equipe começa no próprio circuito (é levada até lá)
                     m = ci["vias_geom"].centroid
-                    r = RT.rota(rede, ci["idx"], (m.x, m.y), a_pe=True)
+                    r = RT.rota(rede, ci["idx"], (m.x, m.y), a_pe=True, por_sarjeta=sarjeta)
                 else:
                     r = RT.rota(rede, ci["idx"], ini)
                 ci["rota"] = r
@@ -1527,7 +1543,9 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
                 ci["itinerario_mapa"] = RT.itinerario(T.segs, RT.passos_unicos(r["passos"]), dup)
                 ci["km_desloc"] = r["km_deslocamento"]
         if tipo == "varricao":
-            longe = [ci for ci in circ if ci.get("km_desloc", 0) > 0.8 * ci["km"]]
+            # com 2 sarjetas por rua, o varredor anda 2× o km de rua varrendo
+            fator = 2 if (por_varredor(plano["par"]) and lados(plano["par"]) == 2) else 1
+            longe = [ci for ci in circ if ci.get("km_desloc", 0) > 0.8 * ci["km"] * fator]
             if longe:
                 plano["alertas"].append(
                     f"{len(longe)} circuito(s) a pé andam mais sem varrer do que varrendo "

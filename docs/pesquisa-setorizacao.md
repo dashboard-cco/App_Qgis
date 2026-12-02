@@ -70,7 +70,12 @@ Andamento (2026-12-02), item 1 do plano:
     - a camada de quantificação passa a ser `st_circuito_planejado_real`, aceitando o nome antigo com aviso;
   - redesenho: o ponto a ponto perde as linhas e ganha início e fim no 1º e no último contêiner;
   - frota ("desdobrar"): no SLU, o circuito novo do munk é só de contêineres (decisão do usuário, opção 2). Ele recebe circuitos ponto a ponto inteiros, sem as linhas de porta a porta.
-- **Pendente:** separar o 190516 do CS01.
+- **Mistos separados** (2026-12-02, actions/mistos.py, ferramenta `slu_separar_mistos`; decisão em docs/decision-2026-12-02-mistos-conteineres.md):
+  - **CS01:** o 190516 virou o porta a porta 110516 e mais 2 circuitos diários de contêiner (37 + 37 LEVs, cerca de 228 min cada). Precisa de 2 munks, e o edital não tem nenhum livre: ponto para o órgão;
+  - **CC01:** os 17 mistos viraram porta a porta (ex.: 182302 → 102302) e 519 contêineres foram para 10 munks. São 3 diários (249–259 min) e 7 pares SQS/TQS (183–288 min). O porta a porta foi reequilibrado com os vizinhos (ex.: o grupo do 182302 passou de 17–49 km para 21–31 km);
+  - **validação:** 0 erros do Roteiro. Os 92 erros que restam no CC01 já existiam no original, que tinha 144.
+- **Varrição por varredor** (opção `m_por_varredor`: 4000 no SLU e 0 nos demais): 1 varredor por circuito com 4 km de sarjeta (2 km de rua). A rota passa por cada rua uma vez em cada sentido, de modo que o varredor sai varrendo a sarjeta de um lado e volta pela do outro, sem andar sem varrer.
+- **Pendente:** os porta a porta grandes que saíram dos mistos semanais do munk (52 a 134 km, sem vizinho com o mesmo dia) ficaram do mesmo tamanho, agora com compactador.
 
 Decisões do usuário (2026-12-02):
 - Carga de uma viagem: **8 t na convencional e 4 t na seletiva**.
