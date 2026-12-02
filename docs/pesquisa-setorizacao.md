@@ -80,7 +80,10 @@ Andamento (2026-12-02), item 1 do plano:
 - Limite: no padrão de 2 dias, o deslocamento é circular em seg–sáb (seg+sex pode virar ter+sáb ou seg+qua), então o intervalo entre as coletas muda um pouco.
 
 Decisões do usuário (2026-12-02):
-- Carga de uma viagem: **8 t na convencional e 4 t na seletiva**.
+- Carga de uma viagem: **8 t na convencional**. Na seletiva (revisto em 2026-12-02), **o que manda é bater as viagens/mês do edital**, porque o P2 é pago por viagem:
+  - padrão de **2,43 t**, a capacidade da memória de cálculo do P2 (Anexos D/E/F);
+  - no SLU, a carga = t/mês ÷ viagens/mês do P2: Lote 1 = 1.858,85 t ÷ 1.027 ≈ 1,81 t; Lote 2 = 2.638,52 ÷ 1.179 ≈ 2,24 t; Lote 3 = 1.036,37 ÷ 463 ≈ 2,24 t;
+  - campo `viagens_mes` no dimensionamento (meta de viagens; 0 = usa a carga digitada).
 - Camada de quantificação: **`st_circuito_planejado_real`**, como está no Roteiro novo.
 - Regras novas valem para o SLU, mas entram como **opções no app**, para poder ligar e desligar.
 - Modelos de prancha: Codigo\modelo_layout\. São PDFs do padrão SLU:

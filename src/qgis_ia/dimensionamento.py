@@ -45,6 +45,8 @@ CAMPOS = {
         ("velocidade_kmh", "Velocidade média coletando (km/h)", float),
         ("viagens", "Viagens ao destino por turno", int),
         ("t_viagem", "Carga por viagem (t)", float),
+        ("viagens_mes", "Meta de viagens por mês do edital (se > 0, carga por viagem = "
+                        "t/mês ÷ viagens; 0 = usa a carga acima)", int),
         ("um_por_viagem", "Cada circuito = 1 viagem (Roteiro SLU 2026) (1 = sim)", int),
         ("t_mes", "Quantidade do edital (t/mês)", float),
         ("so_urbano", "Só área urbana (1 = sim)", int),
@@ -169,7 +171,26 @@ def tipo_servico(nome):
 
 # carga de uma viagem do compactador (decisão do usuário, 2026-12-02)
 T_VIAGEM_CONVENCIONAL = 8.0
-T_VIAGEM_SELETIVA = 4.0
+# seletiva: 2,43 t por viagem, a capacidade da memória de cálculo do P2 (Anexos D/E/F do
+# Pregão 90005: 15 m³ × 70% × 0,12 t/m³ ÷ 1/2). Decisão do usuário (2026-12-02): o que manda é
+# bater as viagens/mês do edital, porque o P2 é pago por viagem.
+T_VIAGEM_SELETIVA = 2.43
+# P2 do Pregão 90005/2026 por lote: (viagens/mês da proposta, t/mês da memória de cálculo,
+# porta a porta + difícil acesso). t/mês ÷ viagens = carga que dá as viagens do edital.
+P2_SLU = {"1": (1027, 1858.85), "2": (1179, 2638.52), "3": (463, 1036.37)}
+
+
+def t_viagem_efetiva(par):
+    """Carga por viagem usada nas contas: t/mês ÷ meta de viagens/mês, se houver meta;
+    senão, a carga digitada."""
+    try:
+        meta = float(str(par.get("viagens_mes") or 0).replace(",", "."))
+        t_mes = float(str(par.get("t_mes") or 0).replace(",", "."))
+    except ValueError:
+        meta = t_mes = 0.0
+    if meta > 0 and t_mes > 0:
+        return t_mes / meta
+    return float(str(par.get("t_viagem") or 0).replace(",", ".") or 0)
 # Roteiro SLU 2026 (item 2.5.5): ~4.000 m de sarjeta por varredor; 1 varredor por circuito,
 # que vai varrendo o lado esquerdo e volta pelo direito (usuário, 2026-12-02)
 M_SARJETA_VARREDOR = 4000.0
@@ -214,6 +235,11 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
         turnos = (1 if vd else 0) + (1 if vn else 0) or 1
         t_mes = quantidade(qtds, s.get("nome"), ("ton", "t")) or 0.0
         t_viagem = T_VIAGEM_SELETIVA if seletiva else T_VIAGEM_CONVENCIONAL
+        viagens_mes = 0
+        if seletiva and eh_slu(p) and str(lote).strip().lstrip("0") in P2_SLU:
+            viagens_mes, t_p2 = P2_SLU[str(lote).strip().lstrip("0")]
+            t_mes = t_mes or t_p2
+            t_viagem = round(t_mes / viagens_mes, 2)
         # viagens por turno: o mínimo do edital ou o que a geração pede (t por veículo-turno)
         viagens = max(1, math.ceil(viagens_dia / turnos),
                       math.ceil(t_mes / 30 / max(1, vd + vn) / t_viagem - 0.05) if t_mes else 1)
@@ -225,6 +251,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
                 "velocidade_kmh": 6.0 if seletiva else 5.0,
                 "viagens": viagens,
                 "t_viagem": t_viagem,
+                "viagens_mes": viagens_mes,
                 "um_por_viagem": 1 if eh_slu(p) else 0,
                 "t_mes": t_mes,
                 "so_urbano": 1 if seletiva else 0}
@@ -256,7 +283,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
 def capacidade(par):
     """Capacidade de um circuito de coleta: (km, t)."""
     km = max(0.5, (float(par["jornada_h"]) - float(par["improdutivo_h"]))) * float(par["velocidade_kmh"])
-    t = max(0.1, float(par["viagens"]) * float(par["t_viagem"]))
+    t = max(0.1, float(par["viagens"]) * t_viagem_efetiva(par))
     return km, t
 
 
@@ -270,10 +297,10 @@ def resumo_parametros(par):
                f"{par['veiculos_noturno']} noturno), {par['dias_semana']} dias por semana.",
                f"Circuito: até {km:.1f} km ({float(par['jornada_h']) - float(par['improdutivo_h']):.1f} h "
                f"coletando × {par['velocidade_kmh']} km/h) e até {ton:.1f} t "
-               f"({par['viagens']} viagem(ns) × {par['t_viagem']} t)."]
+               f"({par['viagens']} viagem(ns) × {t_viagem_efetiva(par):.2f} t)."]
         nv = int(float(par.get("viagens") or 1))
         if int(float(par.get("um_por_viagem") or 0)) and nv > 1:
-            lin[-1] = (f"Cada circuito = 1 viagem (Roteiro SLU): até {float(par['t_viagem']):.1f} t "
+            lin[-1] = (f"Cada circuito = 1 viagem (Roteiro SLU): até {t_viagem_efetiva(par):.2f} t "
                        f"e {km / nv:.1f} km; cada veículo faz {nv} circuitos por turno "
                        f"({km:.1f} km e {ton:.1f} t no turno).")
         if float(par.get("t_mes") or 0):
@@ -281,6 +308,10 @@ def resumo_parametros(par):
                        f"{float(par['t_mes']) / 30:,.1f} t/dia ≈ "
                        f"{float(par['t_mes']) / 30 / max(1, v):.1f} t por veículo-turno."
                        .replace(",", "."))
+        meta = int(float(par.get("viagens_mes") or 0))
+        if meta > 0 and float(par.get("t_mes") or 0):
+            lin.append(f"Meta do edital: {meta} viagens/mês → {t_viagem_efetiva(par):.2f} t por "
+                       f"viagem ({float(par['t_mes']):.0f} t ÷ {meta}).")
         return lin
     if t == "varricao" and float(par.get("m_por_varredor") or 0) > 0:
         m = float(par["m_por_varredor"])

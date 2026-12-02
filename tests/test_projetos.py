@@ -567,12 +567,24 @@ try:
     plc = SZ.planejar(TT, "coleta", pc)
     check(abs(plc["slots_usados"] - 4) < 1e-9 and plc["circuitos"] >= 4,
           f"a frota fecha a conta (4 veículos-turno): {plc['slots_usados']} / {plc['circuitos']}")
-    # Roteiro SLU 2026: cada circuito = 1 viagem (8 t convencional / 4 t seletiva)
+    # Roteiro SLU 2026: cada circuito = 1 viagem (8 t convencional / seletiva pelas viagens do edital)
     check(pc["t_viagem"] == 8.0 and pc["um_por_viagem"] == 0,
           f"carga de 8 t por viagem; fora do SLU a regra de 1 viagem vem desligada: {pc}")
     pslu = dict(ps, contrato={"numero": "Pregão Eletrônico 90005/2026"})
     check(DMZ.padrao(pslu, "1.1", "1", qtds=qt)["um_por_viagem"] == 1,
           "contrato do SLU: 1 circuito por viagem ligado por padrão")
+    # seletiva: 2,43 t por viagem (edital); no SLU, a carga sai das viagens/mês do P2
+    psel = dict(ps, servicos=ps["servicos"] + [
+        {"codigo": "2.1", "sigla": "", "nome": "Coleta seletiva", "lotes": ["1"], "frequencia": ""}])
+    check(DMZ.padrao(psel, "2.1", "1", qtds=[])["t_viagem"] == 2.43
+          and DMZ.padrao(psel, "2.1", "1", qtds=[])["viagens_mes"] == 0,
+          "seletiva fora do SLU: 2,43 t por viagem, sem meta de viagens")
+    pss = DMZ.padrao(dict(psel, contrato=pslu["contrato"]), "2.1", "1", qtds=[])
+    vg = pss["t_mes"] / DMZ.t_viagem_efetiva(pss)
+    check(pss["viagens_mes"] == 1027 and abs(vg - 1027) < 1e-6 and abs(pss["t_viagem"] - 1.81) < 0.01,
+          f"seletiva SLU lote 1: carga que dá as 1.027 viagens/mês do edital ({pss['t_viagem']} t)")
+    check(abs(DMZ.capacidade(dict(pss, viagens=1, t_mes=2430, viagens_mes=1000))[1] - 2.43) < 1e-9,
+          "meta de viagens editada na tela muda a carga do circuito (t/mês ÷ viagens)")
     pv2 = dict(pc, um_por_viagem=1, viagens=2)
     pl_v = SZ.planejar(TT, "coleta", pv2)
     pl_a = SZ.planejar(TT, "coleta", dict(pv2, um_por_viagem=0))

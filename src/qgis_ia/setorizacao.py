@@ -1564,7 +1564,7 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
 
 def _viagens(plano, ci):
     """Viagens do caminhão no circuito: t por coleta ÷ t por viagem (arredonda para cima)."""
-    tv = float(plano["par"].get("t_viagem") or 0)
+    tv = DM.t_viagem_efetiva(plano["par"])
     return max(1, math.ceil(ci["t"] / tv - 0.05)) if tv and ci.get("t") else None
 
 
