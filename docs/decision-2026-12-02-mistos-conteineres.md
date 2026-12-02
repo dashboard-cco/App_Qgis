@@ -21,3 +21,8 @@ Data: 2026-12-02. Quem decide: o usuário (PM). Base: Roteiro SEI 207354384, ite
 - As áreas que passam de coleta semanal (mistos) para alternada recebem mais coleta. Isso vira ponto para levar ao órgão.
 - Os compactadores do edital podem não dar conta do porta a porta a mais. A ferramenta de frota mostra isso depois.
 - Nada altera o gdb original: o resultado sai numa cópia.
+
+## 2026-12-02: porta a porta grande dos mistos semanais
+- Escolha do PM: **opção 2**, espalhar pelos dias da semana (frota mais estável; a coleta de parte da área muda de dia).
+- Alternativa recusada: dividir no mesmo dia (mais compactadores naquele dia).
+- Risco: a população de parte da área passa a ter outro dia de coleta; precisa de comunicação.

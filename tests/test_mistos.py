@@ -18,7 +18,7 @@ sys.path.insert(0, PLUGIN)
 sys.path.insert(0, os.path.join(PLUGIN, "actions"))
 
 import numpy as np  # noqa: E402
-from shapely.geometry import LineString, Polygon  # noqa: E402
+from shapely.geometry import LineString, Point, Polygon  # noqa: E402
 
 import mistos as M  # noqa: E402
 
@@ -74,6 +74,41 @@ areas = M.repartir_area(Polygon([(-50, -50), (4050, -50), (4050, 50), (-50, 50)]
 check(all(a.is_valid for a in areas.values()) and areas["A"].intersection(areas["B"]).area < 1
       and all(areas[k].buffer(0.5).contains(g) for k, v in circs.items() for g, _, _ in v),
       "polígonos refeitos sem sobreposição e contendo as linhas de cada circuito")
+
+# ------------------------------------------------------------ porta a porta grande: espalhar
+SEG = (1, 0, 0, 0, 0, 0, 0)
+pad = M.padroes_dias(SEG)
+check(len(pad) == 6 and pad[0] == SEG and all(sum(p) == 1 and p[6] == 0 for p in pad),
+      f"só segunda: 6 opções de 1 dia (seg a sáb), a 1ª é a original: {pad}")
+check(M.padroes_dias((1, 0, 0, 1, 0, 0, 0)) == [(1, 0, 0, 1, 0, 0, 0), (0, 1, 0, 0, 1, 0, 0),
+                                                (0, 0, 1, 0, 0, 1, 0)],
+      "seg+qui: mantém 2 dias e o espaçamento")
+check(len(M.padroes_dias((1, 1, 1, 1, 1, 1, 0))) == 1, "diário não tem para onde espalhar")
+longa = [(lin(i * 100, i * 100 + 100), 0, i) for i in range(60)]           # 6 km
+partes = M.dividir_linhas(longa, 3)
+check(len(partes) == 3 and all(abs(M._km(p) - 2.0) <= 0.11 for p in partes)
+      and sorted(x[2] for p in partes for x in p) == list(range(60)),
+      f"divide em 3 partes de ~2 km sem perder linha: {[M._km(p) for p in partes]}")
+carga = [5, 2, 4, 1, 3, 6, 0]
+esc = M.escolher_dias(3, pad, carga)
+check(esc[0] == SEG and esc[1] == (0, 0, 0, 1, 0, 0, 0) and esc[2] == (0, 1, 0, 0, 0, 0, 0)
+      and carga == [5, 3, 4, 2, 3, 6, 0],
+      f"1ª parte no dia original; as outras nos dias com menos veículos: {esc} {carga}")
+
+from shapely.geometry import MultiLineString  # noqa: E402
+ini, fim = M.pontas([MultiLineString([[(0, 0), (1, 0)], [(5, 0), (6, 0)]]), lin(10, 20)])
+check((ini.x, fim.x) == (0, 20) and M.pontas([]) == (None, None),
+      "início e fim do circuito dividido mesmo com linha multipart (regressão)")
+quad = Polygon([(0, -5), (10, -5), (10, 5), (0, 5)])
+q = M.ponto_no_circuito(Point(10, 0), [lin(0, 20)], quad)
+check(quad.buffer(-0.5).contains(q) and q.distance(lin(0, 20)) < 1e-6
+      and M.ponto_no_circuito(Point(5, 0), [lin(0, 20)], quad).x == 5,
+      "início/fim na divisa vai para a linha dentro do polígono (regressão)")
+q = M.ponto_no_circuito(Point(5, 0.3), [lin(0, 20)], quad)
+check(q.distance(lin(0, 20)) < 0.01, "ponto a 30 cm da linha vai para a linha (tolerância 1 cm)")
+check(M.deve_espalhar(134, 20, pad, 0) and not M.deve_espalhar(25, 20, pad, 0)
+      and not M.deve_espalhar(134, 20, pad[:1], 0) and not M.deve_espalhar(134, 20, pad, None),
+      "espalha o porta a porta grande; compactador tem código 0 (regressão)")
 
 # ------------------------------------------------------------ CS01 real (190516 misto)
 cs01 = os.path.join(DADOS, "CS01", "Saida", "CS01_edital", "CS01.gdb")

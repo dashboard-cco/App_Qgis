@@ -75,7 +75,9 @@ Andamento (2026-12-02), item 1 do plano:
   - **CC01:** os 17 mistos viraram porta a porta (ex.: 182302 → 102302) e 519 contêineres foram para 10 munks. São 3 diários (249–259 min) e 7 pares SQS/TQS (183–288 min). O porta a porta foi reequilibrado com os vizinhos (ex.: o grupo do 182302 passou de 17–49 km para 21–31 km);
   - **validação:** 0 erros do Roteiro. Os 92 erros que restam no CC01 já existiam no original, que tinha 144.
 - **Varrição por varredor** (opção `m_por_varredor`: 4000 no SLU e 0 nos demais): 1 varredor por circuito com 4 km de sarjeta (2 km de rua). A rota passa por cada rua uma vez em cada sentido, de modo que o varredor sai varrendo a sarjeta de um lado e volta pela do outro, sem andar sem varrer.
-- **Pendente:** os porta a porta grandes que saíram dos mistos semanais do munk (52 a 134 km, sem vizinho com o mesmo dia) ficaram do mesmo tamanho, agora com compactador.
+- **Porta a porta grande espalhado pelos dias** (decisão do PM, 2026-12-02, opção 2): o que passar de 1,5 × o km típico (mediana do plano, ~20 km no CC01) é dividido em partes de mesmo km; a 1ª fica no dia original e as outras vão para os dias com menos compactadores, com a mesma frequência semanal. CC01: 12 circuitos de 38–134 km viraram 51 de 17–23 km (ex.: 102422, 134 km só terça → 6 × ~22 km, seg a sáb). A sobreposição de polígonos não aumentou (344 km² nos dois; vem das áreas rurais de dias diferentes).
+- **Início/fim corrigidos** na cópia: todo ponto fora da linha ou do polígono do seu circuito vai para a linha, dentro do polígono (4 no CC01, inclusive os que já vinham errados). CC01: 85 erros (original 144), todos de tipos que já existiam (78 linhas > 130 m, sobreposição de linha, linha fora do polígono).
+- Limite: no padrão de 2 dias, o deslocamento é circular em seg–sáb (seg+sex pode virar ter+sáb ou seg+qua), então o intervalo entre as coletas muda um pouco.
 
 Decisões do usuário (2026-12-02):
 - Carga de uma viagem: **8 t na convencional e 4 t na seletiva**.

@@ -57,6 +57,8 @@ DIST_VIZINHO = 1500.0             # porta a porta: vizinhos até 1,5 km
 DIST_ENCOSTA = 50.0               # linha passa ao vizinho que tem linha a até 50 m (1 quadra)
 TOL_EQUILIBRIO = 0.05             # porta a porta: ±5% do km médio
 MAX_MOVIMENTOS = 4000
+FATOR_ESPALHAR = 1.5              # porta a porta acima de 1,5 × o km típico é dividido em
+                                  # partes de 1 dia cada (decisão do PM, 2026-12-02: opção 2)
 AMOSTRA_M = 15.0                  # amostragem das linhas para refazer os polígonos
 DIAS_DIARIO = (1, 1, 1, 1, 1, 1, 0)
 DIAS_SQS = (1, 0, 1, 0, 1, 0, 0)
@@ -353,6 +355,80 @@ def equilibrar_porta(circs, tol=TOL_EQUILIBRIO, max_mov=MAX_MOVIMENTOS):
     return mov
 
 
+def padroes_dias(dias):
+    """Mesmos dias deslocados dentro de seg–sáb (frequência e espaçamento iguais); o
+    primeiro é o próprio padrão. Domingo fica como está. Ex.: só seg → seg, ter, …, sáb."""
+    uteis = tuple(dias[:6])
+    out = []
+    for s in range(6):
+        p = uteis[-s:] + uteis[:-s] if s else uteis
+        p = tuple(p) + tuple(dias[6:])
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def dividir_linhas(linhas, k):
+    """Divide [(geom, desloc, fid)] em k partes vizinhas com o mesmo km de coleta
+    (bisseção pelo eixo mais comprido; deslocamento pesa 0)."""
+    if k <= 1 or len(linhas) < 2:
+        return [list(linhas)]
+    pts = np.array([(g.interpolate(0.5, normalized=True).x,
+                     g.interpolate(0.5, normalized=True).y) for g, _, _ in linhas])
+    pesos = np.array([0.0 if d == 1 else g.length for g, d, _ in linhas])
+    rot = bissecao(pts, pesos, min(k, len(linhas)))
+    partes = [[] for _ in range(int(rot.max()) + 1)]
+    for r, x in zip(rot, linhas):
+        partes[int(r)].append(x)
+    return [p for p in partes if p]
+
+
+def pontas(linhas):
+    """1º e último ponto de uma lista de linhas (que podem vir multipart)."""
+    partes = [p for g in linhas for p in getattr(g, "geoms", [g]) if not p.is_empty]
+    if not partes:
+        return None, None
+    return Point(partes[0].coords[0]), Point(partes[-1].coords[-1])
+
+
+def ponto_no_circuito(p, linhas, area=None):
+    """Início/fim sobre as linhas do circuito e dentro do seu polígono (a ponta da linha
+    pode cair na divisa com o vizinho). Devolve o próprio p se já estiver certo."""
+    from shapely.ops import nearest_points
+    ml = unary_union(linhas)                     # linhas podem vir multipart
+    if ml.is_empty:
+        return p
+    dentro = area is None or area.buffer(-PRECISAO_M * 10).contains(p)
+    if p.distance(ml) <= TOL_PONTO_M and dentro:
+        return p
+    if area is not None:
+        ml_dentro = ml.intersection(area.buffer(-1.0))
+        if not ml_dentro.is_empty:
+            ml = ml_dentro
+    return nearest_points(ml, p)[0]
+
+
+def deve_espalhar(km, alvo_km, padroes, equip):
+    """Porta a porta grande (> FATOR_ESPALHAR × o típico) com outro dia possível. O código
+    do compactador é 0: "sem equipamento" é None, não 0."""
+    return bool(alvo_km) and km > alvo_km * FATOR_ESPALHAR and len(padroes) > 1         and equip is not None
+
+
+def escolher_dias(n, padroes, carga):
+    """n partes: a 1ª fica no padrão original; as demais vão para os padrões com menos
+    veículos em uso (carga = veículos por dia, atualizada aqui)."""
+    escolha = [padroes[0]]
+    livres = list(padroes[1:])
+    for _ in range(n - 1):
+        p = min(livres, key=lambda q: (max(c for c, s in zip(carga, q) if s), livres.index(q)))
+        livres.remove(p)
+        escolha.append(p)
+    for p in escolha[1:]:
+        for d, s in enumerate(p):
+            carga[d] += s
+    return escolha
+
+
 def repartir_area(area, linhas_por_dono):
     """Polígonos sem sobreposição dentro de 'area': cada ponto vai para o dono da linha
     mais próxima (Voronoi de pontos das linhas)."""
@@ -388,6 +464,7 @@ def repartir_area(area, linhas_por_dono):
 
 
 FAIXA_LINHA_M = 0.75
+TOL_PONTO_M = 0.005               # metade da tolerância do validador (1 cm)
 
 
 PRECISAO_M = 0.001               # grade de 1 mm: o .gdb arredonda as coordenadas
@@ -444,20 +521,25 @@ def _nome(servico, codigo, dias, ra, prefixo=None):
         return None
 
 
-def _pico_por_dia(pols, equip, turno="Diurno"):
+def _carga_por_dia(pols, equip, turno="Diurno"):
     por_dia = [0] * 7
     for _, a in pols:
         if a.get("id_tipo_equipamento") == equip and (a.get("turno") or "Diurno") == turno:
             for d, s in enumerate(_dias(a)):
                 por_dia[d] += s
-    return max(por_dia)
+    return por_dia
+
+
+def _pico_por_dia(pols, equip, turno="Diurno"):
+    return max(_carga_por_dia(pols, equip, turno))
 
 
 # ======================================================================= principal
 def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None, vias_osm=None,
                        rede_camada="ArquivoRua", sentidos=None, servico=None, lote=None,
                        veiculos_conteiner=None, min_por_conteiner=MIN_POR_CONTEINER,
-                       vel_max_kmh=VEL_MAX_KMH, sobrescrever=False, validar=True):
+                       vel_max_kmh=VEL_MAX_KMH, km_alvo_porta=None, sobrescrever=False,
+                       validar=True):
     """Separa os circuitos mistos (Roteiro SLU 2026) numa cópia do plano. Ver o módulo."""
     servico, lote = slu._servico_lote_de_gdb(gdb_atual, servico, lote)
     if servico not in TS_PORTA:
@@ -547,6 +629,13 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
     for g, a in lins:
         lin_por[a["codigo_circuito"]].append((g, a["deslocamento"], a["_fid"]))
     equilibrio, mov_linhas, areas_novas, linhas_finais = [], {}, {}, {}
+    # km típico do porta a porta (mediana dos que não vêm de misto): o que passar de
+    # FATOR_ESPALHAR × isso é dividido em partes de 1 dia cada (opção 2 do PM)
+    kms_porta = sorted(_km(lin_por.get(c, [])) for c, (_, a) in por_cod.items()
+                       if c not in origem and _ts(a) == ts_porta and lin_por.get(c))
+    alvo_km = km_alvo_porta or (kms_porta[len(kms_porta) // 2] if kms_porta else None)
+    cargas = {}
+    espalhados = []
     for c in mistos:
         g0, a0 = por_cod[c]
         x = novo_cod[c]
@@ -573,6 +662,34 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
         if mov:
             for k, v in grupo.items():
                 linhas_finais[k] = [g for g, d, _ in v if d != 1]
+        km_x = _km(grupo[x])
+        pads = padroes_dias(_dias(a0))
+        if deve_espalhar(km_x, alvo_km, pads, eq_porta):
+            turno = a0.get("turno") or "Diurno"
+            if turno not in cargas:
+                cargas[turno] = _carga_por_dia(
+                    [(g, a | {"id_tipo_equipamento": eq_porta}) if c in mistos else (g, a)
+                     for c, (g, a) in por_cod.items() if c not in pontos_ant], eq_porta, turno)
+            k = min(len(pads), max(2, round(km_x / alvo_km)))
+            partes = dividir_linhas(grupo[x], k)
+            dias_p = escolher_dias(len(partes), pads, cargas[turno])
+            cods = [x] + [_codigo_livre(usados, str(x)[0], ts_porta, str(x)[2:4])
+                          for _ in partes[1:]]
+            area_x = areas_novas.get(x, g0)
+            areas_novas.update(repartir_area(area_x, {c: [g for g, _, _ in p]
+                                                      for c, p in zip(cods, partes)}))
+            for c, p in zip(cods, partes):
+                for _, _, fid in p:
+                    mov_linhas[fid] = c
+                linhas_finais[c] = [g for g, d, _ in p if d != 1]
+            for c, p, dd in zip(cods[1:], partes[1:], dias_p[1:]):
+                espalhados.append({"codigo": c, "de": x, "dias": dd,
+                                   "linhas": [g for g, d, _ in p if d != 1]})
+            equilibrio[-1]["espalhado"] = {
+                str(c): {"km": round(_km(p), 2), "dias": E.frequencia_texto(dd)}
+                for c, p, dd in zip(cods, partes, dias_p)}
+            avisos.append(f"{x} ({km_x:.0f} km, {E.frequencia_texto(_dias(a0))}) dividido em "
+                          f"{len(partes)} circuitos em dias diferentes: {cods}.")
 
     # ------------------------------------------------ circuitos de contêiner
     novos = []
@@ -617,11 +734,15 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
         shutil.rmtree(saida_gdb)
     shutil.copytree(gdb_atual, saida_gdb)
     _gravar(saida_gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_porta,
-            mov_linhas, areas_novas, novos, cts, ts_porta, ts_ponto, eq_cont, linhas_finais)
+            mov_linhas, areas_novas, novos, cts, ts_porta, ts_ponto, eq_cont, linhas_finais,
+            espalhados)
+    pontos_ajustados = ajustar_inicio_fim(saida_gdb)
     out = {"success": True, "gdb": saida_gdb, "servico": servico, "lote": lote,
            "mistos": len(mistos), "ponto_a_ponto_antes": len(pontos_ant),
            "conteineres": len(cts), "munks": munk, "porta_a_porta_novos": novo_cod,
-           "equilibrio_porta_a_porta": equilibrio,
+           "equilibrio_porta_a_porta": equilibrio, "km_tipico_porta_a_porta": alvo_km,
+           "porta_a_porta_espalhados": len(espalhados),
+           "pontos_inicio_fim_ajustados": pontos_ajustados,
            "circuitos_conteiner": [{k: n[k] for k in ("codigo", "munk", "conteineres",
                                                       "tempo_min")}
                                    | {"dias": E.frequencia_texto(n["dias"])} for n in novos],
@@ -647,7 +768,8 @@ def _set(f, campos, nome, valor):
 
 
 def _gravar(gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_porta,
-            mov_linhas, areas, novos, cts, ts_porta, ts_ponto, eq_cont, linhas_finais):
+            mov_linhas, areas, novos, cts, ts_porta, ts_ponto, eq_cont, linhas_finais,
+            espalhados=()):
     ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
     lp = ds.GetLayerByName("lm_area_circuito_planejado")
     ll = ds.GetLayerByName("st_circuito_planejado")
@@ -655,6 +777,7 @@ def _gravar(gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_po
     lc = ds.GetLayerByName("st_conteiner")
     cp, cl, ct, cc = _campos(lp), _campos(ll), _campos(lt), _campos(lc)
     misto_novo = {c: novo_cod[c] for c in mistos}
+    base_espalhado = {n["de"]: None for n in espalhados}
     lp.ResetReading()
     apagar = []
     for f in lp:
@@ -682,8 +805,27 @@ def _gravar(gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_po
             mudou = True
         if mudou:
             lp.SetFeature(f)
+        if alvo in base_espalhado:
+            base_espalhado[alvo] = f.Clone()
     for fid in apagar:
         lp.DeleteFeature(fid)
+    # porta a porta grande dividido (opção 2): cada parte vira um circuito com outro dia
+    inicio_fim = []
+    for n in espalhados:
+        f = base_espalhado[n["de"]].Clone()
+        f.SetFID(-1)                 # feição nova (o clone traz o FID do original)
+        f.SetGeometry(RD._ogr(areas[n["codigo"]]))
+        ra = f.GetField(cp["codigo_ra"])
+        pref = prefixo_nome(f.GetField(cp["nome_circuito"]), n["de"])
+        _set(f, cp, "codigo_circuito", n["codigo"])
+        for d, s in zip(E.DIAS_CAMPOS, n["dias"]):
+            _set(f, cp, d, s)
+        _set(f, cp, "frequencia", E.frequencia_texto(n["dias"]))
+        _set(f, cp, "nome_circuito", _nome(servico, n["codigo"], n["dias"], ra, pref))
+        lp.CreateFeature(f)
+        ini, fim = pontas(n["linhas"])
+        inicio_fim.append((n, ra, f.GetField(cp["horario_inicio"]),
+                           f.GetField(cp["horario_termino"]), f.GetField(cp["turno"]), ini, fim))
 
     # linhas: ponto a ponto sem polilinha; misto recodificado; movidas mudam de circuito
     ll.ResetReading()
@@ -704,7 +846,6 @@ def _gravar(gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_po
     # que ficaram fora das linhas do circuito (após o equilíbrio) vão para a linha mais perto
     from shapely import wkb as swkb
     from shapely.geometry import MultiLineString
-    from shapely.ops import nearest_points
     lt.ResetReading()
     apagar = []
     for f in lt:
@@ -718,14 +859,28 @@ def _gravar(gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_po
             _set(f, ct, "codigo_circuito", final)
         if linhas_finais.get(final) and f.GetGeometryRef() is not None:
             p = swkb.loads(bytes(f.GetGeometryRef().ExportToWkb()))
-            ml = unary_union(linhas_finais[final])     # linhas podem vir multipart
-            if p.distance(ml) > 0.5:
-                f.SetGeometry(RD._ogr(nearest_points(ml, p)[0]))
+            novo = ponto_no_circuito(p, linhas_finais[final], areas.get(final))
+            if novo is not p:
+                f.SetGeometry(RD._ogr(novo))
                 mudou = True
         if mudou:
             lt.SetFeature(f)
     for fid in apagar:
         lt.DeleteFeature(fid)
+    for n, ra, h_ini, h_fim, turno, ini, fim in inicio_fim:
+        for tipo, p, hora in ((1, ini, h_ini), (0, fim, h_fim)):
+            if p is None:
+                continue
+            p = ponto_no_circuito(p, n["linhas"], areas.get(n["codigo"]))
+            f = ogr.Feature(lt.GetLayerDefn())
+            f.SetGeometry(RD._ogr(p))
+            _set(f, ct, "lote", lote_cod)
+            _set(f, ct, "codigo_circuito", n["codigo"])
+            _set(f, ct, "codigo_ra", ra)
+            _set(f, ct, "tipo", tipo)
+            _set(f, ct, "horario", hora)
+            _set(f, ct, "turno", turno)
+            lt.CreateFeature(f)
 
     # contêineres: vão para o circuito novo
     dono = {}
@@ -781,6 +936,35 @@ def _gravar(gdb, servico, lote_cod, por_cod, mistos, pontos_ant, novo_cod, eq_po
             _set(f, ct, "endereco", f"Contêiner {cts[k][1]['codigo_conteiner'] or ''}".strip())
             lt.CreateFeature(f)
     ds = None
+
+
+def ajustar_inicio_fim(gdb):
+    """Todo ponto de início/fim fora da linha ou do polígono do seu circuito vai para a
+    linha, dentro do polígono (corrige também os que já vinham errados do plano)."""
+    from shapely import wkb as swkb
+    pols = {a["codigo_circuito"]: g for g, a in
+            RD._ler(gdb, "lm_area_circuito_planejado", ("codigo_circuito",))}
+    lins = defaultdict(list)
+    for g, a in RD._ler(gdb, "st_circuito_planejado", ("codigo_circuito",)):
+        lins[a["codigo_circuito"]].append(g)
+    ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    lt = ds.GetLayerByName("st_circuito_inicio_fim")
+    ct = _campos(lt)
+    movidos = []
+    lt.ResetReading()
+    for f in lt:
+        cod = f.GetField(ct["codigo_circuito"])
+        if not lins.get(cod) or f.GetGeometryRef() is None:
+            continue
+        p = swkb.loads(bytes(f.GetGeometryRef().ExportToWkb()))
+        novo = ponto_no_circuito(p, lins[cod], pols.get(cod))
+        if novo is not p:
+            f.SetGeometry(RD._ogr(novo))
+            lt.SetFeature(f)
+            movidos.append({"codigo": cod, "fid": f.GetFID(),
+                            "metros": round(p.distance(novo), 1)})
+    ds = None
+    return movidos
 
 
 TOOLS = {"slu_separar_mistos": slu_separar_mistos}
