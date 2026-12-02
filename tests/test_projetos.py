@@ -566,6 +566,35 @@ try:
     plc = SZ.planejar(TT, "coleta", pc)
     check(abs(plc["slots_usados"] - 4) < 1e-9 and plc["circuitos"] >= 4,
           f"a frota fecha a conta (4 veículos-turno): {plc['slots_usados']} / {plc['circuitos']}")
+    # Roteiro SLU 2026: cada circuito = 1 viagem (8 t convencional / 4 t seletiva)
+    check(pc["t_viagem"] == 8.0 and pc["um_por_viagem"] == 0,
+          f"carga de 8 t por viagem; fora do SLU a regra de 1 viagem vem desligada: {pc}")
+    pslu = dict(ps, contrato={"numero": "Pregão Eletrônico 90005/2026"})
+    check(DMZ.padrao(pslu, "1.1", "1", qtds=qt)["um_por_viagem"] == 1,
+          "contrato do SLU: 1 circuito por viagem ligado por padrão")
+    pv2 = dict(pc, um_por_viagem=1, viagens=2)
+    pl_v = SZ.planejar(TT, "coleta", pv2)
+    pl_a = SZ.planejar(TT, "coleta", dict(pv2, um_por_viagem=0))
+    check(pl_v["cap_t"] == 8.0 and abs(pl_v["cap_km"] - pl_a["cap_km"] / 2) < 1e-9
+          and pl_a["cap_t"] == 16.0,
+          f"1 viagem: circuito de 8 t e metade do km do turno ({pl_v['cap_t']} t, "
+          f"{pl_v['cap_km']:.1f} km; antes {pl_a['cap_t']} t)")
+    check(pl_v["circuitos"] >= 2 * pl_a["circuitos"] - 1
+          and pl_v["slots_usados"] <= 4 + 1e-9,
+          f"1 viagem: o dobro de circuitos na mesma frota ({pl_a['circuitos']} → "
+          f"{pl_v['circuitos']}, {pl_v['slots_usados']:.2f} veículos-turno)")
+    cv2 = SZ.dividir(TT, pl_v)
+    SZ.codigos(ps, "1.1", "1", pl_v, cv2)
+    cod2 = [c_["codigo"] for c_ in cv2]
+    check(len(set(cod2)) == len(cod2) and any(c_.endswith("-V1") for c_ in cod2)
+          and any(c_.endswith("-V2") for c_ in cod2),
+          f"1 viagem: códigos únicos, um por viagem do veículo no dia: {cod2}")
+    veic_dia = {}
+    for c_ in cv2:
+        veic_dia.setdefault((c_["veiculo"], c_["dias"]), []).append(c_)
+    check(all(len(v_) <= 2 for v_ in veic_dia.values()),
+          f"1 viagem: no máximo 2 circuitos (viagens) por veículo e dia: "
+          f"{ {k: len(v_) for k, v_ in veic_dia.items()} }")
     rs = SZ.setorizar(ps, ["1.1", "1.4", "1.6"], "1", TT, {"1.1": pc, "1.6": pv})
     check(sorted(rs) == ["1.1", "1.6"], f"feiras não viram circuito: {list(rs)}")
     cs = rs["1.1"]["circuitos"]

@@ -240,8 +240,28 @@ try:
           f"xlsx com jornada {nomes_abas}")
 
     # ------------------------------------------------------------ equipar e desdobrar
-    pd_ = F.propor(p, cc, historico=h, equipar={"182501": "1", "182502": "1", "999999": "1"},
+    # Roteiro SLU 2026 (padrão no contrato 90005): o novo é só de contêineres, sem misto
+    pdc = F.propor(p, cc, historico=h, equipar={"182501": "1", "182502": "1"},
                    desdobrar="Sobradinho")
+    nvc = pdc["desdobramentos"]
+    check(all("ponto a ponto" in F._txt(n["nome_servico"]) for n in nvc)
+          and all(o["inteiro"] for n in nvc for o in n["origens"]),
+          f"SLU: circuitos novos só de contêineres, recebendo circuitos inteiros: "
+          f"{[(n['codigo'], n['nome_servico'], len(n['origens'])) for n in nvc]}")
+    check(not any(t_["tema"] == "Circuitos novos mistos" for t_ in pdc["pontos"]),
+          "SLU: nenhum circuito misto proposto")
+    check(nvc or any("ainda sobra" in a for a in pdc["avisos"]),
+          "SLU: sem circuito de contêiner para receber, o app avisa a sobra do munk")
+    rot_ = {"0": "Coleta Convencional (Porta a Porta)", "5": "Coleta Convencional (Ponto a Ponto)",
+            "1": "Coleta Seletiva (Porta a Porta)", "6": "Coleta Seletiva (Ponto a Ponto)",
+            "8": "Coleta Convencional (Mista)"}
+    check(F._servico_conteiner(rot_, "0") == "5" and F._servico_conteiner(rot_, "1") == "6"
+          and F._eh_ponto_a_ponto(rot_, {"servico": "5"})
+          and not F._eh_ponto_a_ponto(rot_, {"servico": "8"}),
+          "serviço do circuito novo: ponto a ponto da mesma família")
+    # regra antiga (Anexo G), pedida explicitamente: circuitos mistos
+    pd_ = F.propor(p, cc, historico=h, equipar={"182501": "1", "182502": "1", "999999": "1"},
+                   desdobrar="Sobradinho", so_conteineres=False)
     check([e["circuito"] for e in pd_["equipados"]] == ["182501", "182502"] and
           all(e["para"] == "1" and e["inicio"] == "08:00" for e in pd_["equipados"]),
           f"Noroeste passa para o munk (08h00): {pd_['equipados']}")
@@ -283,7 +303,7 @@ try:
 
     # ------------------------------------------------------------ redimensionar ao máximo
     pm = F.propor(p, cc, historico=h, equipar={"182501": "1", "182502": "1"},
-                  desdobrar="Sobradinho", redimensionar=True)
+                  desdobrar="Sobradinho", redimensionar=True, so_conteineres=False)
     om = [o for o in pm["operacoes"] if o.get("redimensionar")]
     check(om, "redimensionar ao máximo faz operações")
     check(plano_de(pm, "0", "Noturno") < plano_de(pd_, "0", "Noturno"),

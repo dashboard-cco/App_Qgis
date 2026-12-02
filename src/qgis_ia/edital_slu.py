@@ -162,6 +162,14 @@ LOCAIS_PESAGEM = [
     "Unidade de Recebimento de Entulhos - URE", "Núcleo de Limpeza Norte",
 ]
 
+# Roteiro de Elaboração dos Planos (SEI 207354384, Pregão 90005/2026), que substitui o Anexo G:
+# a polilinha de quantificação da varrição passou a se chamar st_circuito_planejado_real
+# (item 5.2.2.3); o modelo VA01.gdb entregue ainda usa o nome antigo, aceito na leitura.
+CAMADA_QUANTIFICACAO = "st_circuito_planejado_real"
+CAMADAS_QUANTIFICACAO = (CAMADA_QUANTIFICACAO, "st_quantificacao")
+# item 2.4.3: não pode haver circuito misto (porta a porta + ponto a ponto)
+TIPOS_MISTOS = (8, 9)
+
 CICLO = {0: "Padrão", 1: "Quinzenal", 2: "Mensal"}
 SEMANA = {0: "Padrão Semanal", 1: "Semana 1", 2: "Semana 2", 3: "Semana 3", 4: "Semana 4"}
 TURNOS = ("Diurno", "Noturno")
@@ -267,7 +275,7 @@ def esquema(servico, lote):
         camadas.append({"nome": "st_conteiner", "geometria": "Point", "campos": base + [
             _f("codigo_conteiner", "int", apelido="Código Equipamento")]})
     else:
-        camadas.append({"nome": "st_quantificacao", "geometria": "MultiLineString",
+        camadas.append({"nome": CAMADA_QUANTIFICACAO, "geometria": "MultiLineString",
                         "campos": base + [_f("extensao_sarjeta", "real",
                                              apelido="Extensão da Sarjeta")]})
     camadas.append({"nome": "lm_area_circuito_planejado", "geometria": "MultiPolygon",

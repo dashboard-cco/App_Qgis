@@ -20,8 +20,9 @@ edital novo (seções "recursos" e "equipes" do perfil).
     4. com histórico de operação (historico.py): tempo de cada circuito = mediana real; quem
        recebe tem de caber na jornada do edital (7h20) e circuitos acima dela passam linhas a
        vizinhos com folga (aliviar). Mostra as horas por dia × veículos do edital × jornada;
-    5. desdobrar: a sobra de um equipamento (munk) vira circuitos novos mistos que saem de uma
-       base (DL), com circuitos inteiros do turno que falta e a parte acima da jornada;
+    5. desdobrar: a sobra de um equipamento (munk) vira circuitos novos (mistos; no SLU, só de
+       contêineres) que saem de uma base (DL), com circuitos inteiros do turno que falta e
+       a parte acima da jornada (esta, só nos mistos);
     6. redimensionar ao máximo: mais vizinhos, mais longe e também do outro turno, até a
        jornada. O que não couber vira "pontos" para levar ao órgão (depois da licitação).
   Antes de tudo, 'equipar' passa os circuitos escolhidos para outro equipamento.
@@ -748,7 +749,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
            substituicoes=None, historico=None, jornada=None, horarios=True, mudar_turno=True,
            equipar=None, desdobrar="", equip_desdobrar=None, distancia_desdobrar=8000.0,
            redimensionar=False, distancia_max=5000.0, max_receptores_max=8,
-           fechar=False, jornada_max=8 + 50 / 60):
+           fechar=False, jornada_max=8 + 50 / 60, so_conteineres=None):
     """Proposta para o plano ficar como o edital pede (nada é gravado).
 
     Etapas:
@@ -777,6 +778,9 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
          tira circuitos e reparte as linhas entre os vizinhos do mesmo turno até 'jornada_max'
          (padrão 8h50, já com a 2ª viagem). As horas acima da jornada do edital ficam
          especificadas por circuito em 'horas_a_mais' (por falta de caminhões).
+    so_conteineres: no desdobrar, o circuito novo é só de contêineres (ponto a ponto), sem
+    misto — o Roteiro SLU 2026 (item 2.4.3) proíbe circuito misto. None = ligado nos
+    contratos do SLU (Pregão 90005).
     equipar={codigo: equipamento}: passa estes circuitos para outro equipamento antes de tudo
     (ex.: o munk da DL Sul faz o Noroeste: {"182501": "1", "182502": "1"}).
     metodo: "auto" (o que equilibra melhor), "juntar" ou "dividir".
@@ -968,9 +972,11 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
         if not lim:
             avisos.append("Desdobrar precisa do histórico de operação (tempo de cada circuito).")
         else:
+            if so_conteineres is None:
+                so_conteineres = "90005" in str((p or {}).get("contrato", {}))
             novos = _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, codigos_plano,
                                str(desdobrar).strip(), equip_desdobrar, distancia_desdobrar,
-                               avisos)
+                               avisos, so_conteineres)
 
     # 6) redimensionar ao máximo: vizinhos mais longe, mais receptores e o outro turno
     if redimensionar:
@@ -1150,12 +1156,21 @@ def _pontos_orgao(r, nomes, jornada):
                     "circuitos": mais})
     if r.get("desdobramentos"):
         nv = r["desdobramentos"]
-        pts.append({"tema": "Circuitos novos mistos",
-                    "situacao": f"{len(nv)} circuito(s) novo(s) "
-                                f"({', '.join(n['codigo'] for n in nv)}) com semienterrado + porta "
-                                "a porta, feitos com a sobra de veículo.",
-                    "proposta": "Aceite do órgão para circuitos mistos e para os códigos novos.",
-                    "circuitos": [n["codigo"] for n in nv]})
+        if all("ponto a ponto" in _txt(n.get("nome_servico")) for n in nv):
+            pts.append({"tema": "Circuitos novos de contêineres",
+                        "situacao": f"{len(nv)} circuito(s) novo(s) "
+                                    f"({', '.join(n['codigo'] for n in nv)}) só de contêineres "
+                                    "(ponto a ponto), feitos com a sobra de veículo.",
+                        "proposta": "Aceite do órgão para os códigos novos.",
+                        "circuitos": [n["codigo"] for n in nv]})
+        else:
+            pts.append({"tema": "Circuitos novos mistos",
+                        "situacao": f"{len(nv)} circuito(s) novo(s) "
+                                    f"({', '.join(n['codigo'] for n in nv)}) com semienterrado + "
+                                    "porta a porta, feitos com a sobra de veículo.",
+                        "proposta": "Aceite do órgão para circuitos mistos e para os códigos "
+                                    "novos.",
+                        "circuitos": [n["codigo"] for n in nv]})
     if r.get("equipados") or r.get("mudancas_turno"):
         cods = [e["circuito"] for e in r.get("equipados") or []] + \
             [m["circuito"] for m in r.get("mudancas_turno") or []]
@@ -1229,6 +1244,26 @@ def _servico_misto(rot, atual):
     return mist[0] if mist else (atual or "")
 
 
+def _eh_ponto_a_ponto(rot, x):
+    """Circuito só de contêineres (rótulo do serviço 'ponto a ponto')."""
+    return "ponto a ponto" in _txt(rot.get(x.get("servico", ""), ""))
+
+
+def _servico_conteiner(rot, atual):
+    """Serviço ponto a ponto (só contêineres) da mesma família (Convencional Porta a Porta ->
+    Convencional Ponto a Ponto); sem ele no plano, fica o mesmo."""
+    if not rot:
+        return atual or ""
+    pap = [k for k, v in rot.items() if "ponto a ponto" in _txt(v)]
+    if atual in pap:
+        return atual
+    fam = _txt(rot.get(atual, "")).replace("coleta", "").split("(")[0].split()
+    for k in pap:
+        if fam and fam[0] in _txt(rot[k]):
+            return k
+    return pap[0] if pap else (atual or "")
+
+
 def _novo_codigo(usados, origem, servico, servicos_plano):
     """Código livre no padrão do plano: prefixo dos circuitos do mesmo serviço + o meio do
     código de origem (ex.: 102701 porta a porta -> 1827NN misto); senão, o maior + 1."""
@@ -1286,13 +1321,16 @@ def _parte_para(x, b, jx, jb, cap):
 
 
 def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, equip, distancia,
-               avisos):
+               avisos, so_conteineres=False):
     """Circuitos novos com a sobra de 'equip' (padrão: munk), saindo da 'base':
       A. recebem circuitos inteiros do turno/equipamento com veículos ou horas a menos no
          edital (ex.: compactador noturno -> dia), até a jornada;
       B. recebem a parte acima da jornada dos circuitos da base (mesmos dias).
     Só nos dias em que o edital tem o veículo sobrando. Mexe em 'circ' (os inteiros saem,
-    os novos entram). Devolve o relatório dos novos."""
+    os novos entram). Devolve o relatório dos novos.
+    so_conteineres (Roteiro SLU 2026, item 2.4.3: sem circuito misto): o novo é ponto a
+    ponto e só recebe circuitos inteiros de contêineres; a etapa B (linhas de porta a
+    porta) não é feita."""
     from shapely.ops import unary_union
     cap, jfn = lim
     eqs = rec["equip"]
@@ -1324,7 +1362,7 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
     novos = []
 
     def abrir(x):
-        serv = _servico_misto(rot, x.get("servico", ""))
+        serv = (_servico_conteiner if so_conteineres else _servico_misto)(rot, x.get("servico", ""))
         cod = _novo_codigo(usados, x["codigo"], serv, servicos_plano)
         usados.add(cod)
         hr = horario_edital(tur, equip, turno) or (x["ini"], x["fim"])
@@ -1393,7 +1431,8 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
             return g + (x["t"] if (x["equip"], x["turno"]) in exc else 0)
 
         cands = [x for x in circ if not x.get("novo") and x["turno"] != turno and da_base(x)
-                 and x.get("t") is not None and x["t"] <= J + 1e-6 and ganho(x) > 0]
+                 and x.get("t") is not None and x["t"] <= J + 1e-6 and ganho(x) > 0
+                 and (not so_conteineres or _eh_ponto_a_ponto(rot, x))]
         if not cands:
             break
         escolha = None
@@ -1416,9 +1455,10 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
         receber(b, x, list(range(len(x["linhas"]))))
 
     # B) parte acima da jornada dos circuitos da base
-    acima = sorted([x for x in circ if not x.get("novo") and da_base(x) and x.get("t") is not None
-                    and x["t"] > jfn(x["equip"], x["turno"]) + 1e-6 and x["linhas"]],
-                   key=lambda x: -(x["t"] - jfn(x["equip"], x["turno"])))
+    acima = [] if so_conteineres else \
+        sorted([x for x in circ if not x.get("novo") and da_base(x) and x.get("t") is not None
+                and x["t"] > jfn(x["equip"], x["turno"]) + 1e-6 and x["linhas"]],
+               key=lambda x: -(x["t"] - jfn(x["equip"], x["turno"])))
     for x in acima:
         jx = jfn(x["equip"], x["turno"])
         feito = False

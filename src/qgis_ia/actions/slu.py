@@ -287,11 +287,22 @@ class _Relatorio:
         self.add("aviso", *a, **k)
 
 
+def _camada_quantificacao(gdb):
+    """(camada, nome) da polilinha de quantificação: o nome do Roteiro 2026 ou o antigo."""
+    for nome in E.CAMADAS_QUANTIFICACAO:
+        lyr = gdb.layer(nome)
+        if lyr is not None:
+            return lyr, nome
+    return None, E.CAMADA_QUANTIFICACAO
+
+
 def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
-                    relatorio_xlsx=None, carregar_erros=False):
-    """Confere o .gdb contra o Anexo G: esquema, CRS, atributos (códigos, nomes,
-    frequência, ciclo/semana, domínios) e regras topológicas. Devolve um resumo e
-    os primeiros problemas; o relatório completo vai para 'relatorio_xlsx'."""
+                    relatorio_xlsx=None, carregar_erros=False, roteiro_2026=True):
+    """Confere o .gdb contra o Roteiro de elaboração dos planos (antigo Anexo G): esquema,
+    CRS, atributos (códigos, nomes, frequência, ciclo/semana, domínios) e regras
+    topológicas. roteiro_2026: regras do Roteiro do Pregão 90005/2026 (sem circuito
+    misto). Devolve um resumo e os primeiros problemas; o relatório completo vai para
+    'relatorio_xlsx'."""
     servico, lote = _servico_lote_de_gdb(gdb_path, servico, lote)
     grupo = E.SERVICOS[servico]["grupo"]
     lote_cod = E.lote_codigo(servico, lote)
@@ -304,6 +315,12 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     # ------------------------------------------------ esquema e CRS
     for cam in esperado:
         lyr = gdb.layer(cam["nome"])
+        if lyr is None and cam["nome"] == E.CAMADA_QUANTIFICACAO:
+            lyr, antigo = _camada_quantificacao(gdb)
+            if lyr is not None:
+                rel.aviso("esquema", f"Camada de quantificação com o nome antigo '{antigo}': "
+                          f"o Roteiro 2026 chama de '{E.CAMADA_QUANTIFICACAO}'", antigo)
+                cam = dict(cam, nome=antigo)
         if lyr is None:
             rel.erro("esquema", f"Camada obrigatória ausente: {cam['nome']}", cam["nome"])
             continue
@@ -375,6 +392,10 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 if _val(f, cp, campo) is None:
                     rel.erro("horario", f"{rot} vazio", **ctx)
             _checa_tipo_servico(rel, servico, ts, ctx)
+            if roteiro_2026 and ts in E.TIPOS_MISTOS:
+                rel.erro("circuito_misto", f"Circuito misto (tipo {ts}) não é aceito pelo Roteiro "
+                         "2026 (item 2.4.3): separar em um circuito porta a porta e outro "
+                         "ponto a ponto", **ctx)
             eq = _int(_val(f, cp, "id_tipo_equipamento"))
             if eq is None:
                 rel.erro("equipamento", "Tipo de Equipamento vazio", **ctx)
@@ -455,11 +476,18 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     for cod in sorted(precisa_linha - set(linhas_por_circ)):
         rel.erro("circuito_sem_linha", f"Circuito {cod} não tem linhas de rota",
                  "st_circuito_planejado", codigo=cod, geom=poligonos[cod]["geom"])
+    if roteiro_2026 and grupo == "coleta":
+        for cod in sorted(linhas_por_circ):
+            if cod in poligonos and poligonos[cod]["tipo_servico"] in (5, 6):
+                rel.erro("linha_ponto_a_ponto", f"Circuito ponto a ponto {cod} com polilinhas: o "
+                         "Roteiro 2026 (item 4.2.1.3) não admite linhas no ponto a ponto",
+                         "st_circuito_planejado", codigo=cod, geom=poligonos[cod]["geom"])
 
     # ------------------------------------------------ pontos início/fim
     lpt = gdb.layer("st_circuito_inicio_fim")
-    precisa_ponto = _circuitos_que_precisam(poligonos, grupo, "ponto")
+    precisa_ponto = _circuitos_que_precisam(poligonos, grupo, "ponto", roteiro_2026)
     tipos_por_circ = {}
+    pontos_por_circ = {}     # para conferir, no ponto a ponto, se caem sobre um contêiner
     if lpt is not None and grupo != "demanda":
         cpt = _Gdb.campos(lpt)
         lpt.ResetReading()
@@ -485,6 +513,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
             if g is None or g.IsEmpty():
                 rel.erro("geometria", "Ponto sem geometria", **ctx)
                 continue
+            if cod is not None:
+                pontos_por_circ.setdefault(cod, []).append((fid, g))
             if cod in poligonos and not poligonos[cod]["geom"].Contains(g):
                 rel.erro("ponto_dentro_poligono", "Ponto fora do polígono do seu circuito "
                          "(Must Be Properly Inside)", **ctx)
@@ -503,6 +533,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     if grupo == "coleta":
         lct = gdb.layer("st_conteiner")
         com_conteiner = set()
+        conts_por_circ = {}
         if lct is not None:
             cc = _Gdb.campos(lct)
             vistos = {}
@@ -523,6 +554,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 vistos[(ce, cod)] = fid
                 if cod in poligonos:
                     com_conteiner.add(cod)
+                    if g is not None:
+                        conts_por_circ.setdefault(cod, []).append(g)
                     ts = _int(str(cod)[1]) if len(str(cod)) == 6 else None
                     if ts in (0, 1):
                         rel.erro("conteiner_circuito", f"Contêiner ligado ao circuito {cod}, que "
@@ -533,10 +566,21 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
         for cod in sorted(_circuitos_que_precisam(poligonos, grupo, "conteiner") - com_conteiner):
             rel.erro("circuito_sem_conteiner", f"Circuito ponto a ponto/misto {cod} sem "
                      "contêineres", "st_conteiner", codigo=cod, geom=poligonos[cod]["geom"])
+        if roteiro_2026:
+            # item 4.2.1.1: no ponto a ponto, início e fim no 1º e no último contêiner
+            for cod, pts_c in sorted(pontos_por_circ.items()):
+                if cod not in poligonos or poligonos[cod]["tipo_servico"] not in (5, 6):
+                    continue
+                cts = conts_por_circ.get(cod, [])
+                for fid, g in pts_c:
+                    if cts and min(g.Distance(c) for c in cts) > TOL:
+                        rel.erro("inicio_fim_conteiner", "Ponto de início/fim do circuito ponto a "
+                                 "ponto fora de um contêiner (Roteiro 2026, item 4.2.1.1)",
+                                 "st_circuito_inicio_fim", fid=fid, codigo=cod, geom=g)
 
     # ------------------------------------------------ quantificação (varrição)
     if grupo == "varricao":
-        lq = gdb.layer("st_quantificacao")
+        lq, nome_q = _camada_quantificacao(gdb)
         qtd = {}
         if lq is not None:
             cq = _Gdb.campos(lq)
@@ -545,7 +589,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 fid, g = f.GetFID(), f.GetGeometryRef()
                 g = g.Clone() if g is not None else None
                 cod = _int(_val(f, cq, "codigo_circuito"))
-                ctx = dict(camada="st_quantificacao", fid=fid, codigo=cod, geom=g)
+                ctx = dict(camada=nome_q, fid=fid, codigo=cod, geom=g)
                 _checa_lote(rel, _val(f, cq, "lote"), lote_cod, ctx)
                 _checa_filho(rel, cod, _int(_val(f, cq, "codigo_ra")), poligonos, ctx)
                 qtd[cod] = qtd.get(cod, 0) + 1
@@ -556,7 +600,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
             n = qtd.get(cod, 0)
             if n != 1:
                 rel.erro("quantificacao", f"Circuito {cod} deve ter exatamente 1 Linha de "
-                         f"Quantificação (tem {n})", "st_quantificacao", codigo=cod,
+                         f"Quantificação (tem {n})", nome_q, codigo=cod,
                          geom=poligonos[cod]["geom"])
 
     gdb = None
@@ -658,8 +702,9 @@ def _checa_filho(rel, cod, ra, poligonos, ctx):
                   f"({poligonos[cod]['ra']})", **ctx)
 
 
-def _circuitos_que_precisam(poligonos, grupo, oque):
-    """Quais circuitos exigem linhas / pontos início-fim / contêineres."""
+def _circuitos_que_precisam(poligonos, grupo, oque, roteiro_2026=False):
+    """Quais circuitos exigem linhas / pontos início-fim / contêineres. No Roteiro 2026 o
+    ponto a ponto também tem início e fim (no 1º e no último contêiner, item 4.2.1.1)."""
     out = set()
     for cod, p in poligonos.items():
         s = str(cod)
@@ -668,6 +713,8 @@ def _circuitos_que_precisam(poligonos, grupo, oque):
         elif grupo == "coleta" and len(s) == 6:
             ts = int(s[1])
             if oque in ("linha", "ponto") and ts in (0, 1, 8, 9):
+                out.add(cod)
+            if oque == "ponto" and roteiro_2026 and ts in (5, 6):
                 out.add(cod)
             if oque == "conteiner" and ts in (5, 6, 8, 9):
                 out.add(cod)
@@ -924,8 +971,8 @@ def slu_preencher_atributos(gdb_path, servico=None, lote=None, sobrescrever=Fals
                     n += 1
             alterados["lm_area_circuito_planejado"] = n
 
-        for nome in ("st_circuito_inicio_fim", "st_circuito_planejado", "st_conteiner",
-                     "st_quantificacao"):
+        for nome in ("st_circuito_inicio_fim", "st_circuito_planejado", "st_conteiner") \
+                + E.CAMADAS_QUANTIFICACAO:
             lyr = gdb.layer(nome)
             if lyr is None:
                 continue
@@ -941,7 +988,7 @@ def slu_preencher_atributos(gdb_path, servico=None, lote=None, sobrescrever=Fals
                 turno = _val(f, c, "turno")
                 if turno and turno.capitalize() in E.TURNOS and turno != turno.capitalize():
                     mud |= _forca(f, c, "turno", turno.capitalize())
-                if nome == "st_quantificacao":
+                if nome in E.CAMADAS_QUANTIFICACAO:
                     g = f.GetGeometryRef()
                     if g is not None:
                         mud |= grava(lyr, f, c, "extensao_sarjeta", round(g.Length(), 2))

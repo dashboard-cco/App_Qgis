@@ -73,9 +73,10 @@ SPECS = {
         "histórico de operação (planilha de RDs: peso e tempo por circuito), respeita a jornada "
         "do edital (7h20): quem recebe tem de caber nela e circuitos acima dela passam linhas a "
         "vizinhos com folga; mostra as horas por dia que faltam. Pode passar circuitos para "
-        "outro equipamento (equipar) e desdobrar: a sobra de munk vira circuitos novos mistos "
-        "que saem de uma base e recebem circuitos do turno que falta e a parte acima da "
-        "jornada. Redimensionar ao máximo (padrão): o que ainda passa do edital é repartido "
+        "outro equipamento (equipar) e desdobrar: a sobra de munk vira circuitos novos que "
+        "saem de uma base — no SLU (Roteiro 2026, sem misto) só de contêineres, recebendo "
+        "circuitos ponto a ponto inteiros do turno que falta; nos demais, mistos, recebendo "
+        "também a parte acima da jornada. Redimensionar ao máximo (padrão): o que ainda passa do edital é repartido "
         "entre mais vizinhos, mais longe e também do outro turno, até a jornada; o que não "
         "couber volta em 'pontos' (o que levar ao órgão depois de ganhar a licitação). "
         "Com aplicar=true grava numa "
@@ -99,7 +100,7 @@ SPECS = {
                                          "{'182501': '1'} (munk faz o Noroeste); padrão = o "
                                          "escolhido na aba Frota e equipe"},
               "desdobrar": _s("base (DL/garagem/local de pesagem) de onde saem os circuitos "
-                              "NOVOS mistos feitos com a sobra de equipamento, ex.: "
+                              "NOVOS feitos com a sobra de equipamento (no SLU, só de contêineres), ex.: "
                               "'Sobradinho'; '' = não desdobrar; padrão = o escolhido na aba"),
               "equip_desdobrar": _s("código do equipamento cuja sobra vira circuitos novos "
                                     "(padrão: o munk)"),

@@ -550,6 +550,11 @@ def slu_redesenhar_coleta(gdb_atual, rede_gdb, pasta_saida, regioes, vias_endere
                 avisos.append(f"{cod}: Tipo de Serviço {ts} difere do código ({ts_cod}); "
                               "não corrigido — confira")
         req = rede.trechos_cobertos(linhas_por.get(cod, []))
+        if ts in (5, 6) and req:
+            # Roteiro 2026 (4.2.1.3): circuito ponto a ponto não tem polilinha
+            avisos.append(f"{cod}: ponto a ponto — {len(req)} trecho(s) de linha retirados "
+                          "(o Roteiro 2026 não admite polilinha no ponto a ponto)")
+            req = set()
         fora = {i for i in req if not limite_lote.contains(rede.mid[i])}
         req -= fora
         cts = [(g, a) for g, a in conts_por.get(cod, []) if limite_lote.contains(g)]
@@ -619,6 +624,19 @@ def slu_redesenhar_coleta(gdb_atual, rede_gdb, pasta_saida, regioes, vias_endere
                     "turno": pa["turno"] or ant.get("turno"),
                     "endereco": (rede.endereco[idx] if idx is not None else None)
                     or ant.get("endereco")}))
+
+        elif ts in (5, 6) and cts:
+            # Roteiro 2026 (4.2.1.1): no ponto a ponto, início e fim no 1º e no último
+            # contêiner (na ordem do endereçamento); sem linhas (4.2.1.3)
+            antigos = d["pts"]
+            for tipo, (g_ct, a_ct), hora in ((1, cts[0], pa["horario_inicio"]),
+                                             (0, cts[-1], pa["horario_termino"])):
+                ant = antigos.get(tipo, (None, {}))[1]
+                pontos.append((Point(g_ct.x, g_ct.y), {
+                    "tipo": tipo, "horario": ant.get("horario") or hora,
+                    "turno": pa["turno"] or ant.get("turno"),
+                    "endereco": ant.get("endereco") or
+                    f"Contêiner {a_ct.get('codigo_conteiner') or ''}".strip()}))
 
         # polígono: área de coleta (recortada no lote) + faixa das vias de passagem
         partes = []

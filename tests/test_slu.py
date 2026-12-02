@@ -98,7 +98,8 @@ def test_varricao_ponta_a_ponta(tmp):
     ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
     nomes = sorted(ds.GetLayerByIndex(i).GetName() for i in range(ds.GetLayerCount()))
     check(nomes == ["lm_area_circuito_planejado", "st_circuito_inicio_fim",
-                    "st_circuito_planejado", "st_quantificacao"], f"camadas VA: {nomes}")
+                    "st_circuito_planejado", "st_circuito_planejado_real"],
+          f"camadas VA (quantificação com o nome do Roteiro 2026): {nomes}")
     check("cod_ra" in (ds.GetFieldDomainNames() or []), "domínio cod_ra gravado")
     pol = ds.GetLayerByName("lm_area_circuito_planejado")
     check(pol.GetSpatialRef().GetAuthorityCode(None) == "31983", "CRS 31983")
@@ -122,7 +123,7 @@ def test_varricao_ponta_a_ponta(tmp):
           horario="2024/01/01 06:30:00", turno="diurno", tipo=1)
     _feat(pts, f"POINT({x0+300} {y0})", codigo_circuito=cod, endereco="SHCES Q1",
           horario="2024/01/01 14:50:00", turno="Diurno", tipo=0)
-    q = ds.GetLayerByName("st_quantificacao")
+    q = ds.GetLayerByName("st_circuito_planejado_real")
     _feat(q, f"MULTILINESTRING(({x0} {y0+5},{x0+300} {y0+5}))", codigo_circuito=cod)
     ds = None
 
@@ -144,7 +145,7 @@ def test_varricao_ponta_a_ponta(tmp):
           f"nome gerado: {f.GetField('nome_circuito')}")
     check(f.GetField("frequencia") == "Segunda, Quarta e Sexta", "frequência gerada")
     check(f.GetField("lote") == "VA01" and f.GetField("id_tipo_servico") == 3, "lote/tipo")
-    qf = next(iter(ds.GetLayerByName("st_quantificacao")))
+    qf = next(iter(ds.GetLayerByName("st_circuito_planejado_real")))
     check(abs(qf.GetField("extensao_sarjeta") - 300) < 0.01, "extensão da sarjeta")
     tf = [g.GetField("turno") for g in ds.GetLayerByName("st_circuito_inicio_fim")]
     check(tf == ["Diurno", "Diurno"], "turno capitalizado")
@@ -228,6 +229,49 @@ def test_coleta_e_demanda(tmp):
           "P9 sem .gdb, com programação")
 
 
+def test_roteiro_2026_sem_misto(tmp):
+    """Roteiro 2026, item 2.4.3: circuito misto (tipo 8/9) é erro; com a regra desligada, não."""
+    r = slu.slu_criar_gdb("P1", 1, tmp, carregar=False)
+    ds = gdal.OpenEx(r["gdb"], gdal.OF_VECTOR | gdal.OF_UPDATE)
+    x0, y0 = 190000, 8250000
+    _feat(ds.GetLayerByName("lm_area_circuito_planejado"),
+          f"MULTIPOLYGON((({x0} {y0},{x0+300} {y0},{x0+300} {y0+300},{x0} {y0+300},{x0} {y0})))",
+          lote="CC01", codigo_circuito=180001, codigo_ra=11, id_tipo_servico=8)
+    ds = None
+    com = slu.slu_validar_gdb(r["gdb"])
+    sem = slu.slu_validar_gdb(r["gdb"], roteiro_2026=False)
+    check(com["por_regra"].get("erro:circuito_misto") == 1,
+          f"circuito misto acusado pelo Roteiro 2026: {com['por_regra']}")
+    check("erro:circuito_misto" not in sem["por_regra"], "regra desligada: misto aceito")
+
+    # ponto a ponto (4.2.1.1 e 4.2.1.3): início/fim nos contêineres e sem polilinha
+    ds = gdal.OpenEx(r["gdb"], gdal.OF_VECTOR | gdal.OF_UPDATE)
+    x1 = x0 + 1000
+    _feat(ds.GetLayerByName("lm_area_circuito_planejado"),
+          f"MULTIPOLYGON((({x1} {y0},{x1+300} {y0},{x1+300} {y0+300},{x1} {y0+300},{x1} {y0})))",
+          lote="CC01", codigo_circuito=150002, codigo_ra=11, id_tipo_servico=5)
+    ct = ds.GetLayerByName("st_conteiner")
+    for k, (cx, cy) in enumerate(((x1 + 50, y0 + 50), (x1 + 250, y0 + 250))):
+        _feat(ct, f"POINT({cx} {cy})", lote="CC01", codigo_circuito=150002, codigo_ra=11,
+              codigo_conteiner=900 + k)
+    pts = ds.GetLayerByName("st_circuito_inicio_fim")
+    _feat(pts, f"POINT({x1+50} {y0+50})", lote="CC01", codigo_circuito=150002, codigo_ra=11,
+          tipo=1, turno="Diurno", horario="2026/01/01 07:00:00", endereco="Contêiner 900")
+    _feat(pts, f"POINT({x1+150} {y0+150})", lote="CC01", codigo_circuito=150002, codigo_ra=11,
+          tipo=0, turno="Diurno", horario="2026/01/01 09:00:00", endereco="meio do caminho")
+    _feat(ds.GetLayerByName("st_circuito_planejado"),
+          f"MULTILINESTRING(({x1+50} {y0+50},{x1+150} {y0+50}))", lote="CC01",
+          codigo_circuito=150002, codigo_ra=11, deslocamento=0)
+    ds = None
+    v = slu.slu_validar_gdb(r["gdb"])["por_regra"]
+    check(v.get("erro:inicio_fim_conteiner") == 1,
+          f"ponto a ponto: o fim fora do último contêiner é acusado: {v}")
+    check(v.get("erro:linha_ponto_a_ponto") == 1, f"ponto a ponto com polilinha é acusado: {v}")
+    v0 = slu.slu_validar_gdb(r["gdb"], roteiro_2026=False)["por_regra"]
+    check("erro:inicio_fim_conteiner" not in v0 and "erro:linha_ponto_a_ponto" not in v0,
+          f"regra desligada: comportamento do Anexo G: {v0}")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
@@ -236,6 +280,7 @@ if __name__ == "__main__":
     try:
         test_varricao_ponta_a_ponta(tmp)
         test_coleta_e_demanda(tmp)
+        test_roteiro_2026_sem_misto(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("OK" if not FALHAS else f"{len(FALHAS)} FALHA(S)")

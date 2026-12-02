@@ -74,7 +74,7 @@ valida(sem_meta, perfil.ESQUEMA)
 check(len(p["servicos"]) == 12, f"12 serviços: {len(p['servicos'])}")
 check(len(p["lotes"]) == 3, "3 lotes")
 nomes = {c["nome"] for c in p["camadas"]}
-check({"st_circuito_inicio_fim", "st_circuito_planejado", "st_conteiner", "st_quantificacao",
+check({"st_circuito_inicio_fim", "st_circuito_planejado", "st_conteiner", "st_circuito_planejado_real",
        "lm_area_circuito_planejado"} <= nomes, f"camadas: {nomes}")
 area_coleta = next(c for c in p["camadas"]
                    if c["nome"] == "lm_area_circuito_planejado" and "P1" in c["servicos"])
@@ -169,7 +169,7 @@ check(cp[0]["status"] == checklist.PARCIAL and "codigo_ra (5 de 10)" in cp[0]["d
 ini = [i for i in itens if i["titulo"].startswith("st_circuito_inicio_fim")][0]
 check(ini["status"] == checklist.PARCIAL and "camada vazia" in ini["detalhe"]
       and "faltam campos" in ini["detalhe"], ini["detalhe"])
-check(not any(i["titulo"].startswith("st_quantificacao") for i in itens), "varrição filtrada")
+check(not any(i["titulo"].startswith("st_circuito_planejado_real") for i in itens), "varrição filtrada")
 check(any(i["titulo"].startswith("st_conteiner") and i["status"] == checklist.FALTA for i in itens),
       "conteiner falta")
 check(not checklist.pronto(itens), "não está pronto (frota falta)")
@@ -182,7 +182,7 @@ check(checklist.pronto(itens), "pronto depois de confirmar a frota")
 n = checklist.placar(itens)
 check(n["falta"] >= 1 and n["ok"] >= 3, f"placar {n}")
 todos = checklist.gerar(p, camadas_prj, {"servicos": []})
-check(any(i["titulo"].startswith("st_quantificacao") for i in todos), "sem filtro mostra tudo")
+check(any(i["titulo"].startswith("st_circuito_planejado_real") for i in todos), "sem filtro mostra tudo")
 p_pend = dict(p, pendencias=["Prazo do plano não informado"])
 it = [i for i in checklist.gerar(p_pend, [], {}) if i["grupo"] == checklist.GRUPOS[3]]
 check(it and it[0]["status"] == checklist.CONFIRMAR, "pendência a confirmar")

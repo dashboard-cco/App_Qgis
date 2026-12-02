@@ -98,6 +98,15 @@ def por_slot(freq, dias_semana):
     return {"diaria": 1, "trissemanal": 2, "bissemanal": 3}.get(freq, 1)
 
 
+def viagens_por_circuito(par):
+    """Roteiro SLU 2026 (item 2.4.5): cada circuito de coleta é coletado em 1 viagem; o
+    veículo faz tantos circuitos por turno quanto as viagens. Devolve quantos circuitos um
+    veículo-turno faz por dia (1 = regra antiga: um circuito por turno, com várias viagens)."""
+    if par.get("tipo") != "coleta" or not int(float(par.get("um_por_viagem") or 0)):
+        return 1
+    return max(1, int(float(par.get("viagens") or 1)))
+
+
 def pico(freq, dias_semana):
     """Dias de lixo acumulado no pior dia de coleta (segunda-feira)."""
     if freq == "diaria":
@@ -322,8 +331,11 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
     carga = T.carga(idx)
     pop_tot = sum(carga.values()) or 1.0
     al = []
+    vpc = viagens_por_circuito(par)
     if tipo == "coleta":
         cap_km, cap_t = DM.capacidade(par)
+        if vpc > 1:                    # 1 circuito por viagem: o turno vira vpc circuitos
+            cap_km, cap_t = cap_km / vpc, cap_t / vpc
         t_dia = float(par.get("t_mes") or 0) / 30.0
         slots = int(par["veiculos_diurno"]) + int(par["veiculos_noturno"])
         ds = int(par["dias_semana"])
@@ -347,7 +359,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
     km_tot = sum(T.segs[i]["km"] for i in idx)
     plano = {"tipo": tipo, "par": par, "cap_km": cap_km, "cap_t": cap_t, "slots": slots,
              "km_vias": km_tot, "alertas": al, "grupos": [], "idx": idx, "carga": carga,
-             "pop": pop_tot, "t_dia": t_dia, "dias_semana": ds}
+             "pop": pop_tot, "t_dia": t_dia, "dias_semana": ds, "vpc": vpc}
 
     if tipo in ("varricao_mec", "zona") or not T.bairros:
         if tipo == "varricao_mec":
@@ -362,7 +374,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
             n, freq = slots, "zona"
         else:
             freq = par.get("frequencia") or "trissemanal"
-            n = max(1, slots * por_slot(freq, ds))
+            n = max(1, slots * por_slot(freq, ds) * vpc)
         plano["grupos"] = [{"bairros": [], "nomes": ["Município"], "idx": list(idx), "freq": freq,
                             "km": km_tot, "t_dia": t_dia, "pop": pop_tot, "need": n, "n": n}]
         plano["circuitos"] = n
@@ -397,7 +409,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
             g["need"] = g["km"] / cap_km
 
     def custo(g):
-        return 1.0 / por_slot(g["freq"], ds)
+        return 1.0 / (por_slot(g["freq"], ds) * vpc)
 
     # a frota toda é usada: o "tamanho" de um circuito é ajustado para caber nela
     escala = 1.0
@@ -444,7 +456,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
         for lim in (JUNTAR_ABAIXO, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5, 2.0):
             grupos = _juntar(T, [dict(g, bairros=list(g["bairros"]), idx=list(g["idx"]))
                                  for g in base], lim)
-            _alocar(grupos, slots, custo, ds)
+            _alocar(grupos, slots, custo, ds, vpc)
             if usado(grupos) <= slots + 1e-9:
                 break
         if usado(grupos) > slots + 1e-9:
@@ -470,16 +482,19 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
         m = max(acima_t, key=lambda g: g["t_pico"])
         al.append(f"{sum(g['n'] for g in acima_t)} circuito(s) passam de {cap_t:.0f} t no pico "
                   f"(segunda-feira; maior: {m['t_pico']:.1f} t em {', '.join(m['nomes'][:2])}) — "
-                  "prever viagem extra nesse dia.")
+                  + ("o Roteiro SLU só aceita a 2ª viagem como exceção: se repetir, dividir "
+                     "o circuito." if vpc > 1 or par.get("um_por_viagem") else
+                     "prever viagem extra nesse dia."))
     plano["grupos"] = grupos
     plano["circuitos"] = sum(g["n"] for g in grupos)
     plano["slots_usados"] = usado(grupos)
     return plano
 
 
-def _alocar(grupos, slots, custo, ds):
+def _alocar(grupos, slots, custo, ds, vpc=1):
     """Nº de circuitos de cada grupo: arredonda o need e ajusta até usar a frota toda,
-    com conjuntos completos por veículo-turno (ex.: 2 trissemanais)."""
+    com conjuntos completos por veículo-turno (ex.: 2 trissemanais; com 1 circuito por
+    viagem, 2 × viagens)."""
     def usado():
         return sum(g["n"] * custo(g) for g in grupos)
 
@@ -497,11 +512,15 @@ def _alocar(grupos, slots, custo, ds):
         min(cands, key=lambda x: x["need"] / x["n"])["n"] -= 1
     for f in {g["freq"] for g in grupos}:
         gs = [g for g in grupos if g["freq"] == f]
-        k = por_slot(f, ds)
-        while sum(g["n"] for g in gs) % k:
-            if usado() + custo(gs[0]) <= slots + 1e-9:
+        k = por_slot(f, ds) * vpc
+        # completa o conjunto do veículo-turno subindo (se a frota comporta TODOS os que
+        # faltam) ou descendo; decidir uma vez evita subir 1 e descer 1 para sempre
+        falta = -sum(g["n"] for g in gs) % k
+        if falta and usado() + falta * custo(gs[0]) <= slots + 1e-9:
+            for _ in range(falta):
                 max(gs, key=lambda x: x["need"] / x["n"])["n"] += 1
-            else:
+        else:
+            for _ in range(sum(g["n"] for g in gs) % k):
                 cc = [g for g in gs if g["n"] > 1]
                 if not cc:
                     break
@@ -1400,11 +1419,12 @@ def codigos(p, servico, lote, plano, circuitos):
     elif tipo == "zona":
         unidades = [[c] for c in circuitos]
     else:
+        vpc = plano.get("vpc", 1)
         por_f = defaultdict(list)
         for c in circuitos:
             por_f[c["freq"]].append(c)
         for f, cs in por_f.items():
-            k = por_slot(f, ds)
+            k = por_slot(f, ds) * vpc
             nu = math.ceil(len(cs) / k)
             if nu > 1 and k > 1:
                 # circuitos do mesmo veículo vizinhos: bisseção dos centros em nu partes
@@ -1440,9 +1460,15 @@ def codigos(p, servico, lote, plano, circuitos):
             elif tipo == "zona":
                 c["codigo"], c["dias"], c["frequencia"] = v["identificacao"], "", "conforme demanda"
             else:
-                suf, dias = DIAS[c["freq"]][k] if k < len(DIAS[c["freq"]]) else (f"{k + 1}", "")
+                # 1 circuito por viagem: o veículo faz vpc circuitos no mesmo dia (-V1, -V2…)
+                vpc = plano.get("vpc", 1)
+                kd, kv = divmod(k, vpc)
+                suf, dias = DIAS[c["freq"]][kd] if kd < len(DIAS[c["freq"]]) else (f"{kd + 1}", "")
                 if c["freq"] == "diaria":
                     dias = "seg a dom" if ds >= 7 else "seg a sáb"
+                if vpc > 1:
+                    suf = f"{suf}-V{kv + 1}" if suf else f"V{kv + 1}"
+                    c["viagem_turno"] = kv + 1
                 c["codigo"] = v["identificacao"] + (f"-{suf}" if suf else "")
                 c["dias"] = dias
                 c["frequencia"] = NOME_FREQ.get(c["freq"], c["freq"])
@@ -1527,8 +1553,9 @@ def _viagens(plano, ci):
 def _horas(plano, ci):
     par, tipo = plano["par"], plano["tipo"]
     if tipo == "coleta":
-        return ci["km"] / float(par["velocidade_kmh"]) + float(par["improdutivo_h"]) + \
-            ci.get("km_desloc", 0) / 20.0
+        # com 1 circuito por viagem, o tempo fora do circuito do turno é repartido entre eles
+        return ci["km"] / float(par["velocidade_kmh"]) + \
+            float(par["improdutivo_h"]) / plano.get("vpc", 1) + ci.get("km_desloc", 0) / 20.0
     return None
 
 

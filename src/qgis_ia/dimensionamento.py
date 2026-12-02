@@ -45,6 +45,7 @@ CAMPOS = {
         ("velocidade_kmh", "Velocidade média coletando (km/h)", float),
         ("viagens", "Viagens ao destino por turno", int),
         ("t_viagem", "Carga por viagem (t)", float),
+        ("um_por_viagem", "Cada circuito = 1 viagem (Roteiro SLU 2026) (1 = sim)", int),
         ("t_mes", "Quantidade do edital (t/mês)", float),
         ("so_urbano", "Só área urbana (1 = sim)", int),
     ],
@@ -164,6 +165,16 @@ def tipo_servico(nome):
     return None
 
 
+# carga de uma viagem do compactador (decisão do usuário, 2026-12-02)
+T_VIAGEM_CONVENCIONAL = 8.0
+T_VIAGEM_SELETIVA = 4.0
+
+
+def eh_slu(p):
+    """Contrato do SLU-DF (Pregão 90005): vale o Roteiro de elaboração dos planos."""
+    return "90005" in json.dumps((p or {}).get("contrato", {}), ensure_ascii=False)
+
+
 NAO_SETORIZA = ("feira", "transbordo", "destinacao final", "ecoponto", "cemiter", "papeleira",
                 "conteiner", "container", "cacamba", "servicos diversos", "unidade de",
                 "praca", "parque", "animais", "saude", "dificil acesso", "demanda")
@@ -197,7 +208,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
         viagens_dia = int(m.group(1)) if m else 2
         turnos = (1 if vd else 0) + (1 if vn else 0) or 1
         t_mes = quantidade(qtds, s.get("nome"), ("ton", "t")) or 0.0
-        t_viagem = 3.0 if seletiva else 7.0
+        t_viagem = T_VIAGEM_SELETIVA if seletiva else T_VIAGEM_CONVENCIONAL
         # viagens por turno: o mínimo do edital ou o que a geração pede (t por veículo-turno)
         viagens = max(1, math.ceil(viagens_dia / turnos),
                       math.ceil(t_mes / 30 / max(1, vd + vn) / t_viagem - 0.05) if t_mes else 1)
@@ -209,6 +220,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
                 "velocidade_kmh": 6.0 if seletiva else 5.0,
                 "viagens": viagens,
                 "t_viagem": t_viagem,
+                "um_por_viagem": 1 if eh_slu(p) else 0,
                 "t_mes": t_mes,
                 "so_urbano": 1 if seletiva else 0}
     if tipo == "varricao":
@@ -253,6 +265,11 @@ def resumo_parametros(par):
                f"Circuito: até {km:.1f} km ({float(par['jornada_h']) - float(par['improdutivo_h']):.1f} h "
                f"coletando × {par['velocidade_kmh']} km/h) e até {ton:.1f} t "
                f"({par['viagens']} viagem(ns) × {par['t_viagem']} t)."]
+        nv = int(float(par.get("viagens") or 1))
+        if int(float(par.get("um_por_viagem") or 0)) and nv > 1:
+            lin[-1] = (f"Cada circuito = 1 viagem (Roteiro SLU): até {float(par['t_viagem']):.1f} t "
+                       f"e {km / nv:.1f} km; cada veículo faz {nv} circuitos por turno "
+                       f"({km:.1f} km e {ton:.1f} t no turno).")
         if float(par.get("t_mes") or 0):
             lin.append(f"Geração: {float(par['t_mes']):,.0f} t/mês ≈ "
                        f"{float(par['t_mes']) / 30:,.1f} t/dia ≈ "
