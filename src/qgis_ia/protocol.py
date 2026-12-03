@@ -26,6 +26,7 @@ MUTATING = frozenset({
     "slu_criar_gdb", "slu_preencher_atributos", "slu_exportar_xlsx",
     "slu_gerar_programacao_trimestral", "slu_gerar_docx", "slu_exportar_shapefile",
     "slu_gerar_plano", "slu_redesenhar_coleta", "slu_planilha_soltura", "slu_separar_mistos",
+    "slu_recodificar_por_ra",
     # Planos do Contrato
     "planos_iniciar_perfil", "planos_salvar_secao",
 })

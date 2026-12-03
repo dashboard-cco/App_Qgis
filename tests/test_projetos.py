@@ -662,6 +662,26 @@ try:
           and DMZ.padrao(dict(ps, contrato={"numero": "90005/2026"}), "1.6", "1",
                          qtds=qt)["m_por_varredor"] == 4000.0,
           "4.000 m por varredor só no contrato do SLU")
+    # recolhimento dos resíduos da varrição: separado (caminhões próprios) ou junto com o P1
+    pvslu = DMZ.padrao(dict(ps, contrato={"numero": "90005/2026"}), "1.6", "1", qtds=qt)
+    check(pvslu["recolhimento"] == "separado" and pvslu["veiculos_recolhimento"] == 10
+          and pv["veiculos_recolhimento"] == 0 and not DMZ.recolhimento_junto(pvslu),
+          "varrição: recolhimento separado por padrão (SLU: 10 caminhões próprios)")
+    check(DMZ.recolhimento_junto(dict(pvslu, recolhimento="P1"))
+          and any("junto com a coleta" in x
+                  for x in DMZ.resumo_parametros(dict(pvslu, recolhimento="p1"))),
+          "modo junto com o P1 reconhecido e explicado no resumo")
+    check(pc["t_varricao_mes"] == 0.0
+          and DMZ.t_mes_total(dict(pc, t_mes=1000, t_varricao_mes="150,5")) == 1150.5,
+          "coleta: o resíduo da varrição recolhido junto soma na carga")
+    _pj = SZ.planejar(TT, "coleta", dict(pc, t_mes=300, t_varricao_mes=0))
+    _pk = SZ.planejar(TT, "coleta", dict(pc, t_mes=300, t_varricao_mes=300))
+    check(_pk["circuitos"] >= _pj["circuitos"],
+          f"com a varrição junto, a coleta não fica com menos circuitos: "
+          f"{_pj['circuitos']} → {_pk['circuitos']}")
+    check(any("resíduo da varrição" in x
+              for x in DMZ.resumo_parametros(dict(pc, t_mes=1000, t_varricao_mes=150))),
+          "resumo da coleta mostra o peso da varrição")
     pvs = dict(pv, m_por_varredor=4000.0, lados=2)
     plv = SZ.planejar(TT, "varricao", pvs)
     check(abs(plv["cap_km"] - 2.0) < 1e-9 and plv["slots"] == 8,

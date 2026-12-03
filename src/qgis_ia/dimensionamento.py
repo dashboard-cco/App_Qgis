@@ -49,6 +49,8 @@ CAMPOS = {
                         "t/mês ÷ viagens; 0 = usa a carga acima)", int),
         ("um_por_viagem", "Cada circuito = 1 viagem (Roteiro SLU 2026) (1 = sim)", int),
         ("t_mes", "Quantidade do edital (t/mês)", float),
+        ("t_varricao_mes", "Resíduo da varrição recolhido junto nesta coleta (t/mês; "
+                           "0 = recolhimento separado)", float),
         ("so_urbano", "Só área urbana (1 = sim)", int),
     ],
     "varricao": [
@@ -62,6 +64,9 @@ CAMPOS = {
         ("dias_semana", "Dias de trabalho por semana", int),
         ("diaria_em", "Varrição diária nos bairros com o nome", str),
         ("frequencia", "Frequência nos demais bairros", str),
+        ("recolhimento", "Recolhimento dos resíduos: separado (caminhões só da varrição) ou "
+                         "p1 (junto com a coleta convencional, sem caminhão próprio)", str),
+        ("veiculos_recolhimento", "Caminhões só para o recolhimento (modo separado)", int),
     ],
     "varricao_mec": [
         ("maquinas", "Varredeiras em operação", int),
@@ -191,6 +196,39 @@ def t_viagem_efetiva(par):
     if meta > 0 and t_mes > 0:
         return t_mes / meta
     return float(str(par.get("t_viagem") or 0).replace(",", ".") or 0)
+# Recolhimento dos resíduos da varrição (usuário, 2026-12-03): "separado" = caminhões só
+# para isso (como no plano atual do SLU, ~10); "p1" = os circuitos da coleta convencional
+# recolhem os sacos, sem caminhão próprio, e o peso entra na coleta (t_varricao_mes).
+VEICULOS_RECOLHIMENTO_SLU = 10
+RECOLHIMENTO_JUNTO = ("p1", "junto", "coleta")
+
+
+def recolhimento_junto(par):
+    """A varrição está no modo 'junto com a coleta do P1'?"""
+    return _sa(par.get("recolhimento")) in RECOLHIMENTO_JUNTO
+
+
+def linha_recolhimento(par):
+    """Texto do modo de recolhimento dos resíduos da varrição."""
+    if recolhimento_junto(par):
+        return ("Recolhimento dos resíduos junto com a coleta convencional (P1): sem caminhão "
+                "próprio; informe o peso no campo 'Resíduo da varrição' da coleta.")
+    n = int(float(par.get("veiculos_recolhimento") or 0))
+    return (f"Recolhimento separado: {n} caminhão(ões) só para os resíduos da varrição."
+            if n else "Recolhimento separado: informe os caminhões só da varrição.")
+
+
+def t_mes_total(par):
+    """t/mês que a coleta leva: a quantidade do edital + o resíduo da varrição recolhido
+    junto (se houver)."""
+    def f(k):
+        try:
+            return float(str(par.get(k) or 0).replace(",", "."))
+        except ValueError:
+            return 0.0
+    return f("t_mes") + f("t_varricao_mes")
+
+
 # Roteiro SLU 2026 (item 2.5.5): ~4.000 m de sarjeta por varredor; 1 varredor por circuito,
 # que vai varrendo o lado esquerdo e volta pelo direito (usuário, 2026-12-02)
 M_SARJETA_VARREDOR = 4000.0
@@ -254,6 +292,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
                 "viagens_mes": viagens_mes,
                 "um_por_viagem": 1 if eh_slu(p) else 0,
                 "t_mes": t_mes,
+                "t_varricao_mes": 0.0,
                 "so_urbano": 1 if seletiva else 0}
     if tipo == "varricao":
         txt = _textos_servico(p, servico, ["varricao manual", "varrição manual"])
@@ -268,7 +307,10 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
                 "km_mes": quantidade(qtds, s.get("nome"), ("km",)) or 0.0, "lados": 2,
                 "m_por_varredor": M_SARJETA_VARREDOR if eh_slu(p) else 0.0,
                 "dias_mes": 30 if domingo else 26, "dias_semana": 7 if domingo else 6,
-                "diaria_em": "centro", "frequencia": "semanal"}
+                "diaria_em": "centro", "frequencia": "semanal",
+                "recolhimento": "separado",
+                # SLU: ~10 caminhões só de recolhimento no plano atual (usuário, 2026-12-03)
+                "veiculos_recolhimento": VEICULOS_RECOLHIMENTO_SLU if eh_slu(p) else 0}
     if tipo == "varricao_mec":
         maq = len(veic) or (_numero_antes(" ".join(_textos_servico(
             p, servico, ["mecaniz"])), "varredeiras") or 1)
@@ -303,11 +345,16 @@ def resumo_parametros(par):
             lin[-1] = (f"Cada circuito = 1 viagem (Roteiro SLU): até {t_viagem_efetiva(par):.2f} t "
                        f"e {km / nv:.1f} km; cada veículo faz {nv} circuitos por turno "
                        f"({km:.1f} km e {ton:.1f} t no turno).")
-        if float(par.get("t_mes") or 0):
-            lin.append(f"Geração: {float(par['t_mes']):,.0f} t/mês ≈ "
-                       f"{float(par['t_mes']) / 30:,.1f} t/dia ≈ "
-                       f"{float(par['t_mes']) / 30 / max(1, v):.1f} t por veículo-turno."
+        tt = t_mes_total(par)
+        if tt:
+            lin.append(f"Geração: {tt:,.0f} t/mês ≈ "
+                       f"{tt / 30:,.1f} t/dia ≈ "
+                       f"{tt / 30 / max(1, v):.1f} t por veículo-turno."
                        .replace(",", "."))
+        tv = t_mes_total(par) - t_mes_total(dict(par, t_varricao_mes=0))
+        if tv > 0:
+            lin.append(f"Inclui {tv:,.0f} t/mês do resíduo da varrição, recolhido junto pelos "
+                       "circuitos desta coleta (sem caminhão próprio).".replace(",", "."))
         meta = int(float(par.get("viagens_mes") or 0))
         if meta > 0 and float(par.get("t_mes") or 0):
             lin.append(f"Meta do edital: {meta} viagens/mês → {t_viagem_efetiva(par):.2f} t por "
@@ -319,7 +366,8 @@ def resumo_parametros(par):
         return [f"1 varredor por circuito: {m / 1000:.1f} km de sarjeta por dia"
                 + (f" = {m / 1000 / la:.1f} km de rua, indo por um lado e voltando pelo outro."
                    if la == 2 else "."),
-                f"{par['varredores']} varredores → {par['varredores']} circuitos por dia."]
+                f"{par['varredores']} varredores → {par['varredores']} circuitos por dia.",
+                linha_recolhimento(par)]
     if t == "varricao":
         kd = float(par["km_mes"]) / max(1, int(par["dias_mes"]))
         ke = kd / max(1, int(par["equipes"]))
@@ -336,6 +384,7 @@ def resumo_parametros(par):
         if kv > 3.0:
             lin.append(f"⚠ {kv:.1f} km por varredor/dia é muito para varrição a pé "
                        "(o comum é 1,5 a 2,5 km de sarjeta).")
+        lin.append(linha_recolhimento(par))
         return lin
     if t == "varricao_mec":
         kd = float(par["km_mes"]) / max(1, int(par["dias_mes"]))

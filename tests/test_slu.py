@@ -272,6 +272,19 @@ def test_roteiro_2026_sem_misto(tmp):
           f"regra desligada: comportamento do Anexo G: {v0}")
 
 
+def test_recodificar_por_ra():
+    """3º e 4º dígitos do código = região (25 Plano Piloto, 23 Sudoeste/Cruzeiro...)."""
+    pares = [(112500, 1), (112501, 1), (112502, 1), (112303, 22), (112304, 22),
+             (112302, 1), (110516, 1)]          # 112302 passou para a Asa Norte; 110516 novo
+    g = slu.grupos_por_ra(pares)
+    check(g == {1: "25", 22: "23"}, f"grupo de cada RA pela maioria: {g}")
+    t = slu.novos_codigos_por_ra(pares, g)
+    check(t == {110516: 112503, 112302: 112504},
+          f"código do grupo da RA, próximo número livre, mesmo lote e tipo: {t}")
+    check(slu.novos_codigos_por_ra(pares, g, so={112302}) == {112302: 112503},
+          "com a referência, só muda quem mudou de RA")
+
+
 def test_atualizar_dias(tmp):
     """2 -> 3 vezes por semana: só a lógica no fim do nome e a frequência mudam."""
     r = slu.slu_criar_gdb("P2", 1, tmp, carregar=False)
@@ -297,6 +310,7 @@ if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
     test_frequencia_e_trimestre()
+    test_recodificar_por_ra()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)

@@ -1038,6 +1038,95 @@ def slu_atualizar_dias(gdb_path, codigos, servico=None, lote=None):
     return feitos
 
 
+CAMADAS_COM_CODIGO = ("lm_area_circuito_planejado", "st_circuito_planejado",
+                      "st_circuito_inicio_fim", "st_conteiner") + E.CAMADAS_QUANTIFICACAO
+
+
+def grupos_por_ra(pares):
+    """{RA: grupo} pela maioria: o grupo (3º e 4º dígitos do código, ex.: '25' = Plano
+    Piloto) que mais circuitos daquela RA usam. pares = [(codigo, ra)]."""
+    from collections import Counter, defaultdict
+    cont = defaultdict(Counter)
+    for cod, ra in pares:
+        if cod is not None and ra is not None and len(str(int(cod))) == 6:
+            cont[int(ra)][str(int(cod))[2:4]] += 1
+    return {ra: c.most_common(1)[0][0] for ra, c in cont.items()}
+
+
+def novos_codigos_por_ra(pares, grupos, usados=None, so=None):
+    """{codigo_antigo: codigo_novo} para os circuitos cujo grupo no código não é o da RA:
+    mesmo lote e tipo (1º e 2º dígitos), grupo da RA e o próximo número livre.
+    so = códigos que podem mudar (None = todos)."""
+    usados = set(usados or ()) | {int(c) for c, _ in pares if c is not None}
+    out = {}
+    for cod, ra in sorted(pares, key=lambda x: x[0] or 0):
+        if cod is None or ra is None or int(ra) not in grupos:
+            continue
+        if so is not None and int(cod) not in so:
+            continue
+        s_ = str(int(cod))
+        if len(s_) != 6 or s_[2:4] == grupos[int(ra)]:
+            continue
+        pref = s_[:2] + grupos[int(ra)]
+        for n in range(100):
+            novo = int(f"{pref}{n:02d}")
+            if novo not in usados:
+                usados.add(novo)
+                out[int(cod)] = novo
+                break
+    return out
+
+
+def slu_recodificar_por_ra(gdb_path, referencia=None, servico=None, lote=None):
+    """Os 3º e 4º dígitos do Código Circuito indicam a região (ex.: 25 = Plano Piloto, 23 =
+    Sudoeste/Cruzeiro). Circuito cuja RA mudou (ex.: depois do ajuste da frota) ganha o código
+    do grupo da RA, em todas as camadas e no nome. O grupo de cada RA vem da maioria dos
+    circuitos do próprio plano (e da 'referencia', ex.: o plano original, se dada). Com a
+    referência, só mudam os circuitos novos ou cuja RA mudou (os códigos antigos fora do
+    padrão ficam como estão). Devolve {codigo_antigo: codigo_novo}."""
+    servico, lote = _servico_lote_de_gdb(gdb_path, servico, lote)
+
+    def pares_de(g):
+        gg = _Gdb(g)
+        lp = gg.layer("lm_area_circuito_planejado")
+        cp = _Gdb.campos(lp)
+        lp.ResetReading()
+        return [(_int(_val(f, cp, "codigo_circuito")), _int(_val(f, cp, "codigo_ra")))
+                for f in lp]
+
+    with _exc():
+        pares = pares_de(gdb_path)
+        ref = pares_de(referencia) if referencia else []
+        grupos = grupos_por_ra(pares + ref)
+        so = None
+        if referencia:
+            ra_ref = {c: r for c, r in ref}
+            so = {c for c, r in pares if c not in ra_ref or ra_ref[c] != r}
+        troca = novos_codigos_por_ra(pares, grupos, so=so)
+        if not troca:
+            return {}
+        gdb = _Gdb(gdb_path, update=True)
+        for nome in CAMADAS_COM_CODIGO:
+            lyr = gdb.layer(nome)
+            if lyr is None:
+                continue
+            cp = _Gdb.campos(lyr)
+            if "codigo_circuito" not in cp:
+                continue
+            lyr.ResetReading()
+            for f in list(lyr):
+                cod = _int(_val(f, cp, "codigo_circuito"))
+                if cod not in troca:
+                    continue
+                f.SetField(cp["codigo_circuito"], troca[cod])
+                if "nome_circuito" in cp and _val(f, cp, "nome_circuito"):
+                    f.SetField(cp["nome_circuito"],
+                               str(_val(f, cp, "nome_circuito")).replace(str(cod),
+                                                                         str(troca[cod])))
+                lyr.SetFeature(f)
+    return troca
+
+
 def slu_dividir_linhas(gdb_path, servico=None, lote=None, backup=True):
     """Divide as linhas do circuito planejado acima do máximo do Anexo G (coleta 130 m,
     varrição 200 m) em partes iguais e separa linhas com várias partes (Must Be Single
@@ -1503,6 +1592,7 @@ TOOLS = {
     "slu_criar_gdb": slu_criar_gdb,
     "slu_validar_gdb": slu_validar_gdb,
     "slu_preencher_atributos": slu_preencher_atributos,
+    "slu_recodificar_por_ra": slu_recodificar_por_ra,
     "slu_exportar_xlsx": slu_exportar_xlsx,
     "slu_gerar_programacao_trimestral": slu_gerar_programacao_trimestral,
     "slu_gerar_docx": slu_gerar_docx,

@@ -344,7 +344,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
         cap_km, cap_t = DM.capacidade(par)
         if vpc > 1:                    # 1 circuito por viagem: o turno vira vpc circuitos
             cap_km, cap_t = cap_km / vpc, cap_t / vpc
-        t_dia = float(par.get("t_mes") or 0) / 30.0
+        t_dia = DM.t_mes_total(par) / 30.0        # + resíduo da varrição recolhido junto
         slots = int(par["veiculos_diurno"]) + int(par["veiculos_noturno"])
         ds = int(par["dias_semana"])
     elif tipo == "varricao":

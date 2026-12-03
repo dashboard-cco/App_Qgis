@@ -323,6 +323,15 @@ TOOLS = {
               "sobrescrever": {"type": "boolean",
                                "description": "true recalcula também campos já preenchidos"},
               "backup": _B}, ["gdb_path"])),
+    "slu_recodificar_por_ra": (
+        "Acerta o Código Circuito pela região: os 3º e 4º dígitos indicam o grupo da RA (ex.: "
+        "25 = Plano Piloto, 23 = Sudoeste/Cruzeiro, 22 = Lago Norte). Circuito novo ou que "
+        "mudou de RA (ex.: depois do ajuste da frota ou do redesenho) ganha o código do grupo "
+        "da RA com o próximo número livre, em todas as camadas e no nome. [altera dados]",
+        _obj({"gdb_path": _S,
+              "referencia": _s("Plano original (.gdb): só mudam os circuitos novos ou que "
+                               "mudaram de RA em relação a ele"),
+              "servico": _S, "lote": _I}, ["gdb_path"])),
     "slu_exportar_xlsx": (
         "Gera a TABELA .xlsx do plano (item 3.1.2) com as tabelas de atributos do .gdb: uma "
         "aba por camada, cabeçalhos do Anexo G, horários HH:MM:SS. [grava arquivo]",
