@@ -181,7 +181,9 @@ def _shp(g):
     if g is None or g.IsEmpty():
         return None
     from shapely import wkb
-    g = g.Clone()
+    # curvas (CircularString/CompoundCurve/MultiCurve do .gdb) viram retas; o shapely não lê
+    # curvas e sem isso a linha ficava sem geometria (fora do acerto dos polígonos)
+    g = g.GetLinearGeometry() if g.HasCurveGeometry() else g.Clone()
     g.FlattenTo2D()
     try:
         s = wkb.loads(bytes(g.ExportToIsoWkb()))
@@ -475,6 +477,38 @@ def _tem_tempo(*cs):
     return all(c.get("t") is not None for c in cs)
 
 
+def _chave_linha(g):
+    """Identidade da rua: a geometria normalizada, com precisão de 1 cm."""
+    import shapely
+    if g is None:
+        return None
+    return shapely.normalize(shapely.set_precision(g, 0.01)).wkb
+
+
+def marcar_gemeas(circ):
+    """Linhas da mesma rua em mais de um circuito (ex.: área diária feita por um circuito
+    seg-qua-sex e outro ter-qui-sáb). Cada uma ganha 'gemea' = chave da rua. Devolve quantas
+    ruas são assim."""
+    por_chave = defaultdict(list)
+    for c in circ:
+        for ln in c["linhas"]:
+            por_chave[_chave_linha(ln["geom"])].append(ln)
+    n = 0
+    for k, lns in por_chave.items():
+        if k is not None and len(lns) > 1:
+            n += 1
+            for ln in lns:
+                ln["gemea"] = k
+    return n
+
+
+def _conflito(v, ln):
+    """v já tem a mesma rua de ln? Então não pode receber: as gêmeas ficam em circuitos
+    diferentes, senão a área diária perde os dias de uma delas (ou a rua fica duplicada)."""
+    k = ln.get("gemea")
+    return k is not None and any(l2.get("gemea") == k for l2 in v["linhas"])
+
+
 def horas_por_dia(circ, rec, nomes, jfn):
     """Horas de trabalho por dia × veículos do edital × jornada:
     [{"codigo","nome","turno","dia","circuitos","horas","capacidade","saldo","sem_tempo"}]"""
@@ -659,14 +693,20 @@ def _repartir(x, vizinhos, max_receptores, lim=None):
         return _repartir_jornada(x, vizinhos, max_receptores, lim)
     escolha = {}
     for i, ln in enumerate(x["linhas"]):
-        escolha[i] = min(vizinhos, key=lambda v: _dist(ln["geom"], v["geom"]))["codigo"]
+        ok = [v for v in vizinhos if not _conflito(v, ln)]
+        if not ok:
+            return None
+        escolha[i] = min(ok, key=lambda v: _dist(ln["geom"], v["geom"]))["codigo"]
     usados = Counter(escolha.values())
     if len(usados) > max_receptores:
         manter = {c for c, _ in usados.most_common(max_receptores)}
         viz = [v for v in vizinhos if v["codigo"] in manter]
         for i, ln in enumerate(x["linhas"]):
             if escolha[i] not in manter:
-                escolha[i] = min(viz, key=lambda v: _dist(ln["geom"], v["geom"]))["codigo"]
+                ok = [v for v in viz if not _conflito(v, ln)]
+                if not ok:
+                    return None
+                escolha[i] = min(ok, key=lambda v: _dist(ln["geom"], v["geom"]))["codigo"]
     partes = defaultdict(list)
     for i, cod in escolha.items():
         partes[cod].append(i)
@@ -688,6 +728,8 @@ def _distribuir(x, linhas_idx, receptores, lim, frac_inicial=None):
         ln = x["linhas"][i]
         f = ln["km"] / x["carga"]
         for v in sorted(receptores, key=lambda v: _dist(ln["geom"], v["geom"])):
+            if _conflito(v, ln):
+                continue
             novo = _apos_receber(v, x, frac[v["codigo"]] + f, cap)
             if novo["t"] <= jfn(v["equip"], v["turno"]) + 1e-6:
                 frac[v["codigo"]] += f
@@ -803,6 +845,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
     for c in circ:
         for ln in c["linhas"]:
             ln.setdefault("dias0", list(c["dias"]))
+    gemeas = marcar_gemeas(circ)
     tur = turnos_edital(p, servicos)
     padrao = jornada or 7 + 20 / 60
     codigos_plano = {c["codigo"]: c.get("servico", "") for c in circ}
@@ -1057,6 +1100,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
             "mapa": mapa, "folga": folga, "metodo": metodo, "trocas": trocas, "operacoes": ops,
             "horarios": mud_horario, "mudancas_turno": mud_turno, "acima_jornada": acima,
             "equipados": equipados, "desdobramentos": novos, "fixos": sorted(fixos),
+            "ruas_gemeas": gemeas,
             "horas_a_mais": horas_a_mais, "jornada_max": round(jornada_max, 4) if fechados else None,
             "acima_jornada_antes": acima_antes,
             "horas_antes": horas_antes, "horas_depois": horas_depois,
@@ -1230,6 +1274,8 @@ def _aliviar(x, viz, lim):
         ln = x["linhas"][i]
         f = ln["km"] / x["carga"]
         for v in sorted(viz, key=lambda v: _dist(ln["geom"], v["geom"])):
+            if _conflito(v, ln):
+                continue
             if _apos_receber(v, x, frac[v["codigo"]] + f, cap)["t"] <= \
                     jfn(v["equip"], v["turno"]) + 1e-6:
                 frac[v["codigo"]] += f
@@ -1609,7 +1655,10 @@ def _forcar(x, viz, cap, k=4):
     partes = defaultdict(list)
     for i, ln in enumerate(x["linhas"]):
         f = ln["km"] / x["carga"]
-        perto = sorted(viz, key=lambda v: _dist(ln["geom"], v["geom"]))[:k]
+        perto = sorted([v for v in viz if not _conflito(v, ln)],
+                       key=lambda v: _dist(ln["geom"], v["geom"]))[:k]
+        if not perto:
+            return None
         v = min(perto, key=lambda v: _apos_receber(v, x, frac[v["codigo"]] + f, cap)["t"])
         frac[v["codigo"]] += f
         partes[v["codigo"]].append(i)
@@ -1648,7 +1697,8 @@ def _equilibrar(circ, alvo, lim, por_cod, nomes, distancia, it_max=600):
                 if f >= 0.5:
                     continue
                 tx = _apos_perder(x, f, cap)["t"]
-                for v in sorted([v for v in viz if _atende(dl, v["dias"])],
+                for v in sorted([v for v in viz if _atende(dl, v["dias"])
+                                 and not _conflito(v, ln)],
                                 key=lambda v: _dist(ln["geom"], v["geom"]))[:3]:
                     nv = _apos_receber(v, x, f, cap)["t"]
                     m = max(tx, nv)
@@ -1760,8 +1810,10 @@ def _fechar_frota(circ, rec, nomes, folga, lim, por_cod, jmax, distancias=(5000,
                        and _dist(x["geom"], v["geom"]) <= distancias[-1]]
                 if viz:
                     mesmos = [v for v in viz if v["dias"] == x["dias"]]
-                    feito = (x, _forcar(x, mesmos or viz, cap))
-                    break
+                    partes = (_forcar(x, mesmos, cap) if mesmos else None) or _forcar(x, viz, cap)
+                    if partes:
+                        feito = (x, partes)
+                        break
         if not feito:
             break
         x, partes = feito
@@ -1861,6 +1913,8 @@ def _melhor_operacao(circ, exc, por_cod, etapa, metodo, mesma_regiao, distancia,
         if metodo in ("auto", "juntar") or (metodo == "dividir" and
                                            (len(viz) < 2 or not x["linhas"])):
             for v in viz:
+                if any(_conflito(v, ln) for ln in x["linhas"]):
+                    continue
                 if com_tempo(x, v):
                     novo = _apos_receber(v, x, 1.0, lim[0])
                     if novo["t"] > lim[1](v["equip"], v["turno"]) + 1e-6:

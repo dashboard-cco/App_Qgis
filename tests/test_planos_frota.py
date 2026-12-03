@@ -52,6 +52,34 @@ cx = dict(c(420, 900), regiao="A")
 check(F._compativeis(cx, dict(cx), True, "mesmos_dias")
       and not F._compativeis(cx, dict(cx, fixo=True), True, "mesmos_dias"),
       "circuito protegido (fixo) não recebe linhas")
+# linha em curva (MultiCurve do .gdb) tem geometria; antes ficava None e saía do acerto dos polígonos
+from osgeo import ogr as _ogr
+_curva = F._shp(_ogr.CreateGeometryFromWkt("MULTICURVE(CIRCULARSTRING(0 0,1 1,2 0))"))
+check(_curva is not None and _curva.length > 2.5, f"linha em curva lida como reta: {_curva}")
+# rua da área diária: a mesma linha num circuito seg-qua-sex e noutro ter-qui-sáb. Quem já tem
+# a rua não recebe a gêmea (senão a área perde os dias de uma delas ou a rua fica duplicada)
+from shapely.geometry import LineString, Point as _P
+_rua = LineString([(0, 0), (100, 0)])
+
+
+def _cg(cod, x, dias, linhas):
+    return {"codigo": cod, "geom": _P(x, 0).buffer(50), "dias": dias, "equip": "0",
+            "turno": "Diurno", "regiao": "A", "linhas": linhas, "carga": 1.0, "t": 5.0,
+            "prod": 4.0, "peso": 3.0, "viag": 1, "tv": 1.0}
+
+
+_sqs, _tqs = [1, 0, 1, 0, 1, 0, 0], [0, 1, 0, 1, 0, 1, 0]
+gx = dict(_cg("X", 0, _sqs, [{"geom": _rua, "km": 1.0}]), prod=1.0)
+gv1 = _cg("V1", 10, _tqs, [{"geom": LineString([(100, 0), (0, 0)]), "km": 0.1}])  # mesma rua
+gv2 = _cg("V2", 500, [1] * 6 + [0], [{"geom": LineString([(0, 50), (100, 50)]), "km": 0.1}])
+check(F.marcar_gemeas([gx, gv1, gv2]) == 1 and gx["linhas"][0].get("gemea")
+      and not gv2["linhas"][0].get("gemea"), "rua gêmea reconhecida (mesmo traçado, outro sentido)")
+_lim = (10.0, lambda eq, t: 8.0)
+check(F._distribuir(gx, [0], [gv1, gv2], _lim) == {"V2": [0]},
+      "a gêmea não vai para quem já tem a rua: vai para o próximo vizinho")
+check(F._distribuir(gx, [0], [gv1], _lim) is None and F._forcar(gx, [gv1], 10.0) is None,
+      "sem outro vizinho, a linha não sai")
+check(F._aliviar(dict(gx, t=9.0), [gv1], _lim) is None, "aliviar também respeita a gêmea")
 
 p = perfil.perfil_slu_df()
 check(not perfil.valida({k: v for k, v in p.items() if not k.startswith("_")}),
