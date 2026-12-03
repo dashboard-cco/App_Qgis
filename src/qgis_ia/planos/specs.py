@@ -120,6 +120,15 @@ SPECS = {
                         "description": "circuitos protegidos (ex.: os 'distantes' de "
                                        "slu_separar_mistos): não são desfeitos, não recebem "
                                        "linhas nem mudam de turno"},
+              "perto": {"type": "array", "items": {"type": "object"},
+                         "description": "circuitos novos pequenos perto da garagem, feitos com "
+                                        "as linhas mais perto dela: [{'equip': '14', 'garagem': "
+                                        "'lat,lon', 'dias': 'seg-qua-sex', 'peso': 0.97}] "
+                                        "(peso = t de 1 viagem do equipamento)"},
+              "tres_vezes": {"type": "array", "items": {"type": "string"},
+                             "description": "circuitos de 2 dias por semana que passam a 3 "
+                                            "(seg-qua-sex ou ter-qui-sáb, o padrão do vizinho "
+                                            "mais perto), para caber na frota"},
               "forcar": {"type": "boolean",
                          "description": "ao fechar a frota, aceitar circuitos acima de "
                                         "jornada_max se ninguém couber (padrão true); false = "

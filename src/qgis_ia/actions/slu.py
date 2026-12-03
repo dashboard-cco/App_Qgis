@@ -1002,6 +1002,42 @@ def slu_preencher_atributos(gdb_path, servico=None, lote=None, sobrescrever=Fals
             "dica": "Rode slu_validar_gdb em seguida para ver o que ainda falta."}
 
 
+def slu_atualizar_dias(gdb_path, codigos, servico=None, lote=None):
+    """Depois de mudar os dias de circuitos (ex.: 2 -> 3 vezes por semana): acerta só a
+    frequência e a lógica no fim do nome (ex.: 'A2TS' -> 'A3SQS'), sem mexer no resto do
+    nome. Devolve {codigo: nome novo}."""
+    servico, lote = _servico_lote_de_gdb(gdb_path, servico, lote)
+    alvo = {int(c) for c in codigos}
+    feitos = {}
+    with _exc():
+        gdb = _Gdb(gdb_path, update=True)
+        lpol = gdb.layer("lm_area_circuito_planejado")
+        cp = _Gdb.campos(lpol)
+        lpol.ResetReading()
+        for f in list(lpol):
+            cod = _int(_val(f, cp, "codigo_circuito"))
+            if cod not in alvo:
+                continue
+            dias = [_int(_val(f, cp, d)) or 0 for d in E.DIAS_CAMPOS]
+            ciclo = _int(_val(f, cp, "ciclo")) or 0
+            ra = _int(_val(f, cp, "codigo_ra"))
+            nome = (_val(f, cp, "nome_circuito") or "").strip()
+            # a lógica é a última palavra; o nome-base (RA) fica como o plano escreve
+            base_ra = {"nome_ra": "Asa Norte"} if ra == 1 else {"codigo_ra": ra}
+            try:
+                logica = E.nome_circuito(servico, cod, dias, ciclo, **base_ra).split()[-1]
+            except (ValueError, TypeError):
+                continue
+            partes = nome.split()
+            novo = " ".join(partes[:-1] + [logica]) if len(partes) > 1 else nome
+            f.SetField(cp["nome_circuito"], novo)
+            if "frequencia" in cp:
+                f.SetField(cp["frequencia"], E.frequencia_texto(dias))
+            lpol.SetFeature(f)
+            feitos[cod] = novo
+    return feitos
+
+
 def slu_dividir_linhas(gdb_path, servico=None, lote=None, backup=True):
     """Divide as linhas do circuito planejado acima do máximo do Anexo G (coleta 130 m,
     varrição 200 m) em partes iguais e separa linhas com várias partes (Must Be Single

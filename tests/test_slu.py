@@ -272,6 +272,27 @@ def test_roteiro_2026_sem_misto(tmp):
           f"regra desligada: comportamento do Anexo G: {v0}")
 
 
+def test_atualizar_dias(tmp):
+    """2 -> 3 vezes por semana: só a lógica no fim do nome e a frequência mudam."""
+    r = slu.slu_criar_gdb("P2", 1, tmp, carregar=False)
+    ds = gdal.OpenEx(r["gdb"], gdal.OF_VECTOR | gdal.OF_UPDATE)
+    x0, y0 = 190000, 8250000
+    _feat(ds.GetLayerByName("lm_area_circuito_planejado"),
+          f"MULTIPOLYGON((({x0} {y0},{x0+300} {y0},{x0+300} {y0+300},{x0} {y0+300},{x0} {y0})))",
+          lote="CS01", codigo_circuito=112518, codigo_ra=1, ciclo=0,
+          nome_circuito="Asa Norte 112518 A2TS", frequencia="Terça e Sexta",
+          **dict(zip(E.DIAS_CAMPOS, dias(SEG, QUA, SEX))))
+    ds = None
+    out = slu.slu_atualizar_dias(r["gdb"], ["112518"])
+    ds = gdal.OpenEx(r["gdb"], gdal.OF_VECTOR)
+    f = next(iter(ds.GetLayerByName("lm_area_circuito_planejado")))
+    check(out == {112518: "Asa Norte 112518 A3SQS"} and
+          f.GetField("nome_circuito") == "Asa Norte 112518 A3SQS",
+          f"nome com a lógica nova e o resto igual: {out}")
+    check(f.GetField("frequencia") == E.frequencia_texto(dias(SEG, QUA, SEX)),
+          f"frequência: {f.GetField('frequencia')}")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
@@ -281,6 +302,7 @@ if __name__ == "__main__":
         test_varricao_ponta_a_ponta(tmp)
         test_coleta_e_demanda(tmp)
         test_roteiro_2026_sem_misto(tmp)
+        test_atualizar_dias(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("OK" if not FALHAS else f"{len(FALHAS)} FALHA(S)")

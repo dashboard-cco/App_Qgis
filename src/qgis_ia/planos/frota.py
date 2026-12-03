@@ -171,6 +171,40 @@ def _sim(v):
     return norm(str(v)) not in ("", "0", "n", "nao", "false", "f", "-")
 
 
+SEG_QUA_SEX = [True, False, True, False, True, False, False]
+TER_QUI_SAB = [False, True, False, True, False, True, False]
+
+
+def para_tres_vezes(circ, codigos, avisos=None):
+    """Circuitos de 2 dias por semana (ex.: ter+sex) passam a seg-qua-sex ou ter-qui-sáb: o
+    padrão do vizinho mais perto (mesmo equipamento e turno). A área ganha uma coleta por
+    semana e as linhas podem ir para os circuitos alternados (decisão do usuário,
+    2026-12-03, P2). Devolve [{"circuito", "de", "para"}]."""
+    feitos = []
+    por = {c["codigo"]: c for c in circ}
+    for cod in codigos or []:
+        c = por.get(str(cod).strip())
+        if c is None:
+            if avisos is not None:
+                avisos.append(f"3 vezes por semana: o circuito {cod} não está no plano.")
+            continue
+        if list(c["dias"]) in (SEG_QUA_SEX, TER_QUI_SAB):
+            continue
+        viz = [v for v in circ if v is not c and v["equip"] == c["equip"]
+               and v["turno"] == c["turno"] and list(v["dias"]) in (SEG_QUA_SEX, TER_QUI_SAB)]
+        if viz:
+            novo = list(min(viz, key=lambda v: _dist(c["geom"], v["geom"]))["dias"])
+        else:
+            novo = SEG_QUA_SEX if c["dias"][0] else TER_QUI_SAB
+        feitos.append({"circuito": c["codigo"],
+                       "de": [DIAS[i] for i, x in enumerate(c["dias"]) if x],
+                       "para": [DIAS[i] for i, x in enumerate(novo) if x]})
+        c["dias"] = list(novo)
+        for ln in c["linhas"]:
+            ln["dias0"] = list(novo)
+    return feitos
+
+
 def _cod(v):
     if isinstance(v, float) and v.is_integer():
         v = int(v)
@@ -794,7 +828,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
            equipar=None, desdobrar="", equip_desdobrar=None, distancia_desdobrar=8000.0,
            redimensionar=False, distancia_max=5000.0, max_receptores_max=8,
            fechar=False, jornada_max=8 + 50 / 60, so_conteineres=None, fixos=None,
-           forcar=True):
+           forcar=True, perto=None, tres_vezes=None):
     """Proposta para o plano ficar como o edital pede (nada é gravado).
 
     Etapas:
@@ -834,7 +868,13 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
     com hora extra — decisão do usuário, 2026-12-02): não são desfeitos, não recebem linhas
     nem mudam de turno; só passam linhas quando estão acima da jornada.
     forcar=False: ao fechar a frota, ninguém passa de 'jornada_max'; o que não couber fica
-    em 'nao_coube' e nos pontos para o órgão (em vez de circuitos de 10-11 h)."""
+    em 'nao_coube' e nos pontos para o órgão (em vez de circuitos de 10-11 h).
+    perto=[{"equip", "garagem": Point|(x, y), "dias": [7 bool], "peso": t, "turno"}]:
+    circuitos novos pequenos perto da garagem (ex.: o compactador de 6 m³ do P2, um
+    seg-qua-sex e outro ter-qui-sáb), feitos com as linhas mais perto dela, até 'peso' t.
+    Entram antes do ajuste da frota e são protegidos (fixos).
+    tres_vezes=[códigos]: circuitos de 2 dias por semana passam a seg-qua-sex ou ter-qui-sáb
+    (o padrão do vizinho mais perto) antes do ajuste; voltam em 'mudancas_dias'."""
     servicos, lote, circ, mapa, avisos, nomes, rec = _contexto(p, caminho, servicos, lote, mapa)
     fixos = {str(c).strip() for c in (fixos or []) if str(c).strip()}
     for c in circ:
@@ -890,6 +930,28 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
                           "dias": [DIAS[i] for i, s in enumerate(c["dias"]) if s],
                           "tempo": round(c["t"], 2) if c.get("t") is not None else None})
     if equipados:
+        nec = necessidade(circ, folga)
+
+    mud_dias = para_tres_vezes(circ, tres_vezes, avisos) if tres_vezes else []
+    if mud_dias:
+        nec = necessidade(circ, folga)
+
+    # circuitos pequenos perto da garagem (equipamento menor do edital)
+    novos = []
+    if perto and not lim:
+        avisos.append("Circuitos perto da garagem precisam do histórico de operação.")
+    elif perto:
+        from shapely.geometry import Point
+        rot = mapa.get("rotulos_servico") or {}
+        for pz in perto:
+            gar = pz["garagem"]
+            gar = gar if hasattr(gar, "distance") else Point(*gar)
+            b = _criar_perto(circ, nomes, tur, lim, mapa, codigos_plano,
+                             codigo_valor(pz["equip"]), gar, [bool(d) for d in pz["dias"]],
+                             float(pz["peso"]), pz.get("turno", "Diurno"), avisos)
+            if b is not None:
+                b["fixo"] = True
+                novos.append(dict(_registro_novo(b, nomes, rot), perto=True))
         nec = necessidade(circ, folga)
 
     # 0) horários do edital
@@ -1024,14 +1086,13 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
                     break
 
     # 5) desdobrar: a sobra de um equipamento vira circuitos novos que saem da base escolhida
-    novos = []
     if desdobrar and str(desdobrar).strip():
         if not lim:
             avisos.append("Desdobrar precisa do histórico de operação (tempo de cada circuito).")
         else:
             if so_conteineres is None:
                 so_conteineres = "90005" in str((p or {}).get("contrato", {}))
-            novos = _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, codigos_plano,
+            novos += _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, codigos_plano,
                                str(desdobrar).strip(), equip_desdobrar, distancia_desdobrar,
                                avisos, so_conteineres)
 
@@ -1100,6 +1161,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
             "mapa": mapa, "folga": folga, "metodo": metodo, "trocas": trocas, "operacoes": ops,
             "horarios": mud_horario, "mudancas_turno": mud_turno, "acima_jornada": acima,
             "equipados": equipados, "desdobramentos": novos, "fixos": sorted(fixos),
+            "mudancas_dias": mud_dias,
             "ruas_gemeas": gemeas,
             "horas_a_mais": horas_a_mais, "jornada_max": round(jornada_max, 4) if fechados else None,
             "acima_jornada_antes": acima_antes,
@@ -1215,7 +1277,19 @@ def _pontos_orgao(r, nomes, jornada):
                     "circuitos": mais})
     if r.get("desdobramentos"):
         nv = r["desdobramentos"]
-        if all("ponto a ponto" in _txt(n.get("nome_servico")) for n in nv):
+        pz = [n for n in nv if n.get("perto")]
+        if pz:
+            pts.append({"tema": "Circuitos novos perto da garagem",
+                        "situacao": f"{len(pz)} circuito(s) novo(s) "
+                                    f"({', '.join(n['codigo'] for n in pz)}) de "
+                                    f"{pz[0]['nome_equip']}, com as ruas mais perto da garagem, "
+                                    "para usar o veículo menor do edital.",
+                        "proposta": "Aceite do órgão para os códigos novos.",
+                        "circuitos": [n["codigo"] for n in pz]})
+        nv = [n for n in nv if not n.get("perto")]
+        if not nv:
+            pass
+        elif all("ponto a ponto" in _txt(n.get("nome_servico")) for n in nv):
             pts.append({"tema": "Circuitos novos de contêineres",
                         "situacao": f"{len(nv)} circuito(s) novo(s) "
                                     f"({', '.join(n['codigo'] for n in nv)}) só de contêineres "
@@ -1230,6 +1304,16 @@ def _pontos_orgao(r, nomes, jornada):
                         "proposta": "Aceite do órgão para circuitos mistos e para os códigos "
                                     "novos.",
                         "circuitos": [n["codigo"] for n in nv]})
+    if r.get("mudancas_dias"):
+        md = r["mudancas_dias"]
+        pts.append({"tema": "Áreas que passam a 3 coletas por semana",
+                    "situacao": f"{len(md)} circuito(s) de 2 dias por semana passam a 3: "
+                                + "; ".join(f"{m['circuito']} ({'/'.join(d[:3] for d in m['de'])}"
+                                            f" → {'/'.join(d[:3] for d in m['para'])})"
+                                            for m in md) + ".",
+                    "proposta": "Informar ao órgão a nova frequência e os novos dias (comunicar "
+                                "a população).",
+                    "circuitos": [m["circuito"] for m in md]})
     if r.get("equipados") or r.get("mudancas_turno"):
         cods = [e["circuito"] for e in r.get("equipados") or []] + \
             [m["circuito"] for m in r.get("mudancas_turno") or []]
@@ -1424,14 +1508,7 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
 
     def abrir(x):
         serv = (_servico_conteiner if so_conteineres else _servico_misto)(rot, x.get("servico", ""))
-        cod = _novo_codigo(usados, x["codigo"], serv, servicos_plano)
-        usados.add(cod)
-        hr = horario_edital(tur, equip, turno) or (x["ini"], x["fim"])
-        return {"codigo": cod, "fid": None, "equip": equip, "turno": turno, "turno_bruto": None,
-                "dias": list(x["dias"]), "ini": hr[0], "fim": hr[1], "regiao": x["regiao"],
-                "base": x.get("base"), "servico": serv, "geom": None, "carga": 0.0,
-                "linhas": [], "pontos": [], "t": 0.0, "prod": 0.0, "peso": 0.0, "viag": 0,
-                "tv": x["tv"], "hist": False, "novo": True, "origens": []}
+        return _abrir_novo(x, equip, turno, serv, usados, servicos_plano, tur)
 
     def cabe_dias(x):
         v = _vagas(circ, rec, equip, turno, folga)
@@ -1441,42 +1518,7 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
         return b["geom"] is None or _dist(b["geom"], x["geom"]) <= distancia
 
     def receber(b, x, idx):
-        inteiro = not x["linhas"] or len(idx) == len(x["linhas"])
-        km = x["carga"] if inteiro else sum(x["linhas"][i]["km"] for i in idx)
-        frac = 1.0 if inteiro or x["carga"] <= 0 else km / x["carga"]
-        reg = {"circuito": x["codigo"], "inteiro": inteiro, "equip": x["equip"],
-               "nome_equip": nomes.get(x["equip"], x["equip"]), "turno": x["turno"],
-               "tempo_antes": round(x["t"], 2), "tempo_depois": None, "km": round(km, 2),
-               "linhas": [(x["linhas"][i]["camada"], x["linhas"][i]["fid"]) for i in idx]}
-        if inteiro and not b["origens"]:
-            # circuito inteiro num circuito novo vazio: fica com o tempo real dele
-            b.update({k: x[k] for k in ("t", "prod", "peso", "viag", "tv")})
-        else:
-            b.update(_apos_receber(b, x, frac, cap))
-        if inteiro:
-            b["linhas"] += x["linhas"]
-            b["pontos"] += x["pontos"]
-            if x["geom"] is not None:
-                b["geom"] = x["geom"] if b["geom"] is None else \
-                    unary_union([b["geom"].buffer(0), x["geom"].buffer(0)])
-            circ.remove(x)
-        else:
-            x.update(_apos_perder(x, frac, cap))
-            if x["geom"] is not None:
-                _ceder_poligono(x, [b], {b["codigo"]: idx})
-            tirar = set(idx)
-            b["linhas"] += [x["linhas"][i] for i in idx]
-            x["linhas"] = [ln for i, ln in enumerate(x["linhas"]) if i not in tirar]
-            x["carga"] -= km
-            reg["tempo_depois"] = round(x["t"], 2)
-        if b["geom"] is None:
-            lin = [ln["geom"] for ln in b["linhas"] if ln["geom"] is not None]
-            b["geom"] = unary_union(lin).buffer(30) if lin else None
-        b["carga"] += km
-        b["origens"].append(reg)
-        if not b.get("_no_plano"):
-            b["_no_plano"] = True
-            circ.append(b)
+        _receber_novo(circ, nomes, cap, b, x, idx)
 
     # A) circuitos inteiros do turno/equipamento que falta no edital
     while True:
@@ -1546,16 +1588,111 @@ def _desdobrar(circ, rec, nomes, tur, folga, lim, mapa, servicos_plano, base, eq
     if sobra:
         avisos.append(f"Desdobrar: ainda sobra {nomes.get(equip, equip)} no {turno.lower()} "
                       f"({', '.join(sobra)}) — sem circuito de '{base}' que caiba nesses dias.")
-    out = []
-    for b in novos:
-        out.append({"codigo": b["codigo"], "equip": equip, "nome_equip": nomes.get(equip, equip),
-                    "turno": turno, "inicio": _hm(b["ini"]), "fim": _hm(b["fim"]),
-                    "dias": [DIAS[i] for i, s in enumerate(b["dias"]) if s],
-                    "servico": b["servico"], "nome_servico": rot.get(b["servico"], b["servico"]),
-                    "base": b.get("base") or "", "regiao": b["regiao"],
-                    "tempo": round(b["t"], 2), "carga": round(b["carga"], 2),
-                    "origens": b["origens"]})
-    return out
+    return [_registro_novo(b, nomes, rot) for b in novos]
+
+
+def _abrir_novo(x, equip, turno, serv, usados, servicos_plano, tur, dias=None):
+    """Circuito novo vazio (ainda fora do plano), com o código livre do serviço e o horário
+    do edital; herda de x a região, a base e o tempo de viagem ao destino."""
+    cod = _novo_codigo(usados, x["codigo"], serv, servicos_plano)
+    usados.add(cod)
+    hr = horario_edital(tur, equip, turno) or (x["ini"], x["fim"])
+    return {"codigo": cod, "fid": None, "equip": equip, "turno": turno, "turno_bruto": None,
+            "dias": list(dias or x["dias"]), "ini": hr[0], "fim": hr[1], "regiao": x["regiao"],
+            "base": x.get("base"), "servico": serv, "geom": None, "carga": 0.0,
+            "linhas": [], "pontos": [], "t": 0.0, "prod": 0.0, "peso": 0.0, "viag": 0,
+            "tv": x["tv"], "hist": False, "novo": True, "origens": []}
+
+
+def _receber_novo(circ, nomes, cap, b, x, idx):
+    """O circuito novo b recebe as linhas idx de x (todas = x inteiro, que sai do plano)."""
+    from shapely.ops import unary_union
+    inteiro = not x["linhas"] or len(idx) == len(x["linhas"])
+    km = x["carga"] if inteiro else sum(x["linhas"][i]["km"] for i in idx)
+    frac = 1.0 if inteiro or x["carga"] <= 0 else km / x["carga"]
+    reg = {"circuito": x["codigo"], "inteiro": inteiro, "equip": x["equip"],
+           "nome_equip": nomes.get(x["equip"], x["equip"]), "turno": x["turno"],
+           "tempo_antes": round(x["t"], 2), "tempo_depois": None, "km": round(km, 2),
+           "linhas": [(x["linhas"][i]["camada"], x["linhas"][i]["fid"]) for i in idx]}
+    if inteiro and not b["origens"]:
+        # circuito inteiro num circuito novo vazio: fica com o tempo real dele
+        b.update({k: x[k] for k in ("t", "prod", "peso", "viag", "tv")})
+    elif not b["origens"]:
+        # parte de x num circuito novo vazio: produtivo e peso da parte + 1 viagem
+        b.update(prod=frac * x["prod"], peso=frac * x["peso"], viag=1,
+                 t=frac * x["prod"] + x["tv"])
+    else:
+        b.update(_apos_receber(b, x, frac, cap))
+    if inteiro:
+        b["linhas"] += x["linhas"]
+        b["pontos"] += x["pontos"]
+        if x["geom"] is not None:
+            b["geom"] = x["geom"] if b["geom"] is None else \
+                unary_union([b["geom"].buffer(0), x["geom"].buffer(0)])
+        circ.remove(x)
+    else:
+        x.update(_apos_perder(x, frac, cap))
+        if x["geom"] is not None:
+            _ceder_poligono(x, [b], {b["codigo"]: idx})
+        tirar = set(idx)
+        b["linhas"] += [x["linhas"][i] for i in idx]
+        x["linhas"] = [ln for i, ln in enumerate(x["linhas"]) if i not in tirar]
+        x["carga"] -= km
+        reg["tempo_depois"] = round(x["t"], 2)
+    if b["geom"] is None:
+        lin = [ln["geom"] for ln in b["linhas"] if ln["geom"] is not None]
+        b["geom"] = unary_union(lin).buffer(30) if lin else None
+    b["carga"] += km
+    b["origens"].append(reg)
+    if not b.get("_no_plano"):
+        b["_no_plano"] = True
+        circ.append(b)
+
+
+def _registro_novo(b, nomes, rot):
+    return {"codigo": b["codigo"], "equip": b["equip"],
+            "nome_equip": nomes.get(b["equip"], b["equip"]), "turno": b["turno"],
+            "inicio": _hm(b["ini"]), "fim": _hm(b["fim"]),
+            "dias": [DIAS[i] for i, s in enumerate(b["dias"]) if s],
+            "servico": b["servico"], "nome_servico": rot.get(b["servico"], b["servico"]),
+            "base": b.get("base") or "", "regiao": b["regiao"],
+            "tempo": round(b["t"], 2), "carga": round(b["carga"], 2), "origens": b["origens"]}
+
+
+def _criar_perto(circ, nomes, tur, lim, mapa, servicos_plano, equip, garagem, dias, peso,
+                 turno="Diurno", avisos=None):
+    """Circuito novo pequeno perto da garagem (ex.: compactador de 6 m³): recebe as linhas
+    mais perto de 'garagem' (Point no CRS do plano) dos circuitos do mesmo turno que rodam
+    exatamente nos 'dias', até 'peso' t (1 viagem do equipamento). Circuitos fixos não
+    cedem. Devolve o circuito novo (já no plano) ou None."""
+    cap, _ = lim
+    rot = mapa.get("rotulos_servico") or {}
+    cands = [x for x in circ if not x.get("novo") and not x.get("fixo")
+             and x["turno"] == turno and list(x["dias"]) == list(dias)
+             and _tem_tempo(x) and x["linhas"] and x["carga"] > 0 and x.get("peso")]
+    linhas = sorted(((garagem.distance(ln["geom"]), x["codigo"], i)
+                     for x in cands for i, ln in enumerate(x["linhas"])
+                     if ln["geom"] is not None), key=lambda t: t[0])
+    if not linhas:
+        if avisos is not None:
+            avisos.append(f"Circuito perto da garagem ({nomes.get(equip, equip)}): nenhum "
+                          f"circuito do {turno.lower()} roda nesses dias.")
+        return None
+    por = {x["codigo"]: x for x in cands}
+    escolha, total = defaultdict(list), 0.0
+    for _, cod, i in linhas:
+        x = por[cod]
+        p = x["peso"] * x["linhas"][i]["km"] / x["carga"]
+        if total + p > peso and total > 0:
+            break
+        escolha[cod].append(i)
+        total += p
+    usados = set(servicos_plano) | {c["codigo"] for c in circ}
+    x0 = por[next(iter(escolha))]
+    b = _abrir_novo(x0, equip, turno, x0.get("servico", ""), usados, servicos_plano, tur, dias)
+    for cod, idx in escolha.items():
+        _receber_novo(circ, nomes, cap, b, por[cod], idx)
+    return b
 
 
 # ------------------------------------------------------------------ redimensionar ao máximo
@@ -2046,6 +2183,44 @@ def _para_ogr(g, tipo_camada):
     return ogr.ForceTo(og, tipo_camada)
 
 
+def _valores_sim_nao(lyr, campos):
+    """Como o plano escreve 'sim' e 'não' nos campos dos dias (ex.: 1/0, 'S'/'N'), olhando
+    todos os dias juntos (um dia pode não ter nenhum 'sim' no plano)."""
+    sim = nao = None
+    lyr.ResetReading()
+    for f in lyr:
+        for campo in campos:
+            v = f.GetField(campo)
+            if v is None:
+                continue
+            if _sim(v) and sim is None:
+                sim = v
+            elif not _sim(v) and nao is None:
+                nao = v
+        if sim is not None and nao is not None:
+            break
+    lyr.ResetReading()
+    return (1 if sim is None else sim), (0 if nao is None else nao)
+
+
+def _gravar_dias(lyr, mapa, por_cod, mudancas, avisos):
+    campos = [d for d in mapa["dias"] if d]
+    sn = _valores_sim_nao(lyr, campos)
+    vals = {d: sn for d in campos}
+    for m in mudancas:
+        c = por_cod.get(m["circuito"])
+        if c is None:
+            avisos.append(f"Circuito {m['circuito']} não encontrado na cópia (dias).")
+            continue
+        f = lyr.GetFeature(c["fid"])
+        novos = [DIAS[i] in m["para"] for i in range(7)]
+        for campo, s_ in zip(mapa["dias"], novos):
+            if campo:
+                f.SetField(campo, vals[campo][0] if s_ else vals[campo][1])
+        lyr.SetFeature(f)
+        c["dias"] = novos
+
+
 @estrutura.com_excecoes
 def aplicar(p, caminho, proposta, saida=None):
     """Grava a proposta numa cópia do plano. Devolve {"saida", "trocas", "operacoes", "avisos"}."""
@@ -2116,6 +2291,10 @@ def aplicar(p, caminho, proposta, saida=None):
                 gravar_hora(c["fid"], mapa["fim"], fim)
                 n_horarios += 1
 
+    # 0b) dias da semana (2 -> 3 vezes por semana)
+    if proposta.get("mudancas_dias"):
+        _gravar_dias(lyr, mapa, por_cod, proposta["mudancas_dias"], avisos)
+
     # 1) mudanças de turno
     n_turno = 0
     for m in proposta.get("mudancas_turno") or []:
@@ -2149,6 +2328,12 @@ def aplicar(p, caminho, proposta, saida=None):
 
     # 3) juntar / dividir / aliviar
     campo_cod = {cam: campo for cam, campo in mapa["linhas"] + mapa["pontos"] + mapa["tabelas"]}
+    # circuitos perto da garagem foram feitos antes do ajuste: gravam antes das operações
+    # (senão o circuito de origem já pode ter sido desfeito)
+    n_novos = 0
+    for nv in [n for n in proposta.get("desdobramentos") or [] if n.get("perto")]:
+        n_novos += _gravar_novo(ds, lyr, mapa, nv, por_cod, campo_cod, bruto, gravar_campo,
+                                gravar_hora, avisos)
     for op in proposta.get("operacoes") or []:
         x = por_cod.get(op["circuito"])
         if x is None:
@@ -2229,8 +2414,7 @@ def aplicar(p, caminho, proposta, saida=None):
         del por_cod[x["codigo"]]
 
     # 4) circuitos novos (desdobramento)
-    n_novos = 0
-    for nv in proposta.get("desdobramentos") or []:
+    for nv in [n for n in proposta.get("desdobramentos") or [] if not n.get("perto")]:
         n_novos += _gravar_novo(ds, lyr, mapa, nv, por_cod, campo_cod, bruto, gravar_campo,
                                 gravar_hora, avisos)
     # 5) horas a mais (frota fechada): término real = início + refeição + tempo

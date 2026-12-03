@@ -223,11 +223,46 @@ def planos_frota(plano):
     return r
 
 
+_DIAS_TXT = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+
+
+def _dias_de(v):
+    """[7 bool] de uma lista de 7 valores ou de um texto como 'seg-qua-sex'."""
+    if isinstance(v, (list, tuple)) and len(v) == 7:
+        return [bool(x) for x in v]
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(v)).encode("ascii", "ignore").decode().lower()
+    return [d in t for d in _DIAS_TXT]
+
+
+def _perto_no_plano(plano, perto):
+    """Garagem em 'lat,lon' (WGS84) -> ponto no CRS do plano; dias em texto -> 7 bool."""
+    from osgeo import ogr
+    try:
+        from ..actions.mistos import garagens_no_crs
+    except ImportError:              # rodando com src/qgis_ia no sys.path (testes)
+        from actions.mistos import garagens_no_crs
+    from . import estrutura, frota
+    mapa = frota.mapear(estrutura.ler(plano))
+    ds = ogr.Open(plano)
+    wkt = ds.GetLayerByName(mapa["camada"]).GetSpatialRef().ExportToWkt()
+    out = []
+    for pz in perto:
+        pz = dict(pz)
+        g = pz["garagem"]
+        if isinstance(g, str) or (isinstance(g, (list, tuple)) and abs(float(g[0])) <= 90):
+            pz["garagem"] = garagens_no_crs([g], wkt)[0]
+        pz["dias"] = _dias_de(pz["dias"])
+        out.append(pz)
+    return out
+
+
 def planos_adequar_frota(plano, metodo="auto", distancia=1500, max_receptores=3,
                          outra_regiao=False, aplicar=False, saida="", historico="",
                          horarios=True, mudar_turno=True, equipar=None, desdobrar=None,
                          equip_desdobrar="", redimensionar=None, fechar=None,
-                         jornada_max=None, fixos=None, forcar=True):
+                         jornada_max=None, fixos=None, forcar=True, perto=None,
+                         tres_vezes=None):
     """Proposta (ou gravação numa cópia) para o plano ficar como o edital pede: horários,
     turnos, frota e — com histórico de operação — jornada e desdobramento."""
     from . import frota
@@ -266,11 +301,14 @@ def planos_adequar_frota(plano, metodo="auto", distancia=1500, max_receptores=3,
                       equip_desdobrar=equip_desdobrar,
                       redimensionar=bool(redimensionar) and hist is not None,
                       fechar=bool(fechar) and hist is not None, jornada_max=jornada_max,
-                      fixos=fixos or [], forcar=bool(forcar))
+                      fixos=fixos or [], forcar=bool(forcar),
+                      perto=_perto_no_plano(plano, perto) if perto else None,
+                      tres_vezes=tres_vezes or None)
     resumo = {k: pr[k] for k in ("plano", "servicos", "lote", "cabe", "nao_coube", "depois",
                                  "jornada", "historico", "horarios", "mudancas_turno",
                                  "acima_jornada", "equipados", "pontos",
-                                 "horas_a_mais", "jornada_max", "fixos")}
+                                 "horas_a_mais", "jornada_max", "fixos", "ruas_gemeas",
+                                 "mudancas_dias")}
     resumo["desdobramentos"] = [{k: v for k, v in nv.items() if k != "origens"}
                                 | {"origens": [{k: o[k] for k in ("circuito", "inteiro", "turno",
                                                                   "km", "tempo_antes",
@@ -290,7 +328,24 @@ def planos_adequar_frota(plano, metodo="auto", distancia=1500, max_receptores=3,
                                          for r in o["recebem"]]} for o in pr["operacoes"]]
     if aplicar:
         resumo["gravado"] = frota.aplicar(p, plano, pr, saida or None)
+        resumo["gravado"]["nomes_acertados"] = _acertar_nomes_slu(resumo["gravado"]["saida"], pr)
     return resumo
+
+
+def _acertar_nomes_slu(gdb, pr):
+    """Plano do SLU: os circuitos que mudaram de dias e os novos perto da garagem ficam com a
+    lógica do nome (ex.: 'A3SQS') e a frequência certas."""
+    cods = [m["circuito"] for m in pr.get("mudancas_dias") or []] +         [n["codigo"] for n in pr.get("desdobramentos") or [] if n.get("perto")]
+    if not cods or not str(gdb).lower().endswith(".gdb"):
+        return {}
+    try:
+        from ..actions import slu
+    except ImportError:              # rodando com src/qgis_ia no sys.path (testes)
+        from actions import slu
+    try:
+        return slu.slu_atualizar_dias(gdb, cods)
+    except (KeyError, ValueError) as e:     # não é um gdb do padrão SLU
+        return {"aviso": f"nomes não acertados: {e}"}
 
 
 def planos_importar_ligar(origem, camada_origem, plano, camada_destino=""):

@@ -65,7 +65,7 @@ _rua = LineString([(0, 0), (100, 0)])
 def _cg(cod, x, dias, linhas):
     return {"codigo": cod, "geom": _P(x, 0).buffer(50), "dias": dias, "equip": "0",
             "turno": "Diurno", "regiao": "A", "linhas": linhas, "carga": 1.0, "t": 5.0,
-            "prod": 4.0, "peso": 3.0, "viag": 1, "tv": 1.0}
+            "prod": 4.0, "peso": 3.0, "viag": 1, "tv": 1.0, "ini": 420, "fim": 860, "pontos": []}
 
 
 _sqs, _tqs = [1, 0, 1, 0, 1, 0, 0], [0, 1, 0, 1, 0, 1, 0]
@@ -80,6 +80,47 @@ check(F._distribuir(gx, [0], [gv1, gv2], _lim) == {"V2": [0]},
 check(F._distribuir(gx, [0], [gv1], _lim) is None and F._forcar(gx, [gv1], 10.0) is None,
       "sem outro vizinho, a linha não sai")
 check(F._aliviar(dict(gx, t=9.0), [gv1], _lim) is None, "aliviar também respeita a gêmea")
+# circuito pequeno perto da garagem (P2: compactador de 6 m³), com as linhas mais perto dela
+_perto = dict(_cg("112500", 300, _sqs, [{"geom": LineString([(x0, 0), (x0 + 100, 0)]), "km": 0.1,
+                                         "camada": "st", "fid": k}
+                                        for k, x0 in enumerate((0, 200, 400, 600))]),
+              carga=0.4, peso=2.0, prod=4.0)
+_outro = dict(_cg("112501", 300, _tqs, [{"geom": LineString([(0, 10), (100, 10)]), "km": 0.1,
+                                         "camada": "st", "fid": 9}]), carga=0.1, peso=1.0)
+_cs = [_perto, _outro]
+_b = F._criar_perto(_cs, {}, {}, _lim, {"rotulos_servico": {}}, {}, "14", _P(0, 0), _sqs, 1.0)
+check(_b is not None and _b["equip"] == "14" and _b["dias"] == [bool(d) for d in _sqs]
+      and sorted(l["fid"] for l in _b["linhas"]) == [0, 1] and _b in _cs,
+      f"6 m³: as 2 linhas mais perto da garagem até 1 t (0,5 t cada): {_b and [l['fid'] for l in _b['linhas']]}")
+check(sorted(l["fid"] for l in _perto["linhas"]) == [2, 3] and abs(_perto["peso"] - 1.0) < 1e-9
+      and _outro["linhas"][0]["fid"] == 9,
+      "o circuito de origem perde só essas linhas; o de outros dias não é mexido")
+check(abs(_b["peso"] - 1.0) < 1e-9 and abs(_b["t"] - (0.5 * 4.0 + 1.0)) < 1e-9,
+      f"tempo do novo = produtivo da parte + 1 viagem: {_b['t']}")
+# 2 vezes por semana -> 3 (P2, decisão 2026-12-03): o padrão do vizinho mais perto
+_ts = [0, 1, 0, 0, 1, 0, 0]                                   # ter+sex
+_c2 = _cg("112518", 0, _ts, [{"geom": _rua, "km": 0.1}])
+_vz = [_cg("A", 100, _sqs, []), _cg("B", 5000, _tqs, [])]
+_md = F.para_tres_vezes([_c2] + _vz, ["112518", "999"], [])
+check(_md == [{"circuito": "112518", "de": ["Terça", "Sexta"],
+               "para": ["Segunda", "Quarta", "Sexta"]}]
+      and _c2["dias"] == F.SEG_QUA_SEX and _c2["linhas"][0]["dias0"] == F.SEG_QUA_SEX,
+      f"ter+sex vira seg-qua-sex (vizinho mais perto): {_md}")
+# a cópia grava os dias no formato do plano ('S'/'N' aqui)
+_ds = _ogr.GetDriverByName("Memory").CreateDataSource("m")
+_ly = _ds.CreateLayer("c", geom_type=_ogr.wkbPolygon)
+_campos_d = ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"]
+for _n in _campos_d:
+    _ly.CreateField(_ogr.FieldDefn(_n, _ogr.OFTString))
+_f = _ogr.Feature(_ly.GetLayerDefn())
+for _n, _v in zip(_campos_d, "NSNNSNN"):
+    _f.SetField(_n, _v)
+_ly.CreateFeature(_f)
+_pc = {"112518": {"fid": _f.GetFID(), "dias": _ts}}
+F._gravar_dias(_ly, {"dias": _campos_d}, _pc, _md, [])
+_g = _ly.GetFeature(_pc["112518"]["fid"])
+check("".join(_g.GetField(n) for n in _campos_d) == "SNSNSNN",
+      f"dias gravados no formato do plano: {[_g.GetField(n) for n in _campos_d]}")
 
 p = perfil.perfil_slu_df()
 check(not perfil.valida({k: v for k, v in p.items() if not k.startswith("_")}),
