@@ -43,6 +43,15 @@ TOL_NO = 0.1             # arredondamento para casar extremidades da rede (m)
 BUF_MAPA = 3.0           # tolerância para casar linhas atuais com a rede (m)
 FRACAO_MIN = 0.5         # fração do trecho coberta pela linha atual para contar
 SEM_NOME = {"via sem nome", "", None}
+# vias na divisa entre lotes (ex.: a estrada entre Sobradinho II e Brazlândia, do 112807)
+# ficam a poucos metros do limite: o trecho que o circuito já tem continua nele
+TOL_LIMITE_LOTE = 50.0
+
+
+def fora_do_lote(limite, pontos, tol=TOL_LIMITE_LOTE):
+    """Índices dos pontos (meio de cada trecho) fora do lote, com tolerância na divisa."""
+    lim = limite.buffer(tol)
+    return {i for i, p in pontos.items() if not lim.contains(p)}
 
 
 # ======================================================================= leitura
@@ -486,6 +495,7 @@ def slu_redesenhar_coleta(gdb_atual, rede_gdb, pasta_saida, regioes, vias_endere
     ra_lote = {int(a["ra_cira"]): int(a["Lote"]) for _, a in ras
                if a["ra_cira"] is not None and a["Lote"] is not None}
     limite_lote = unary_union([g for r, g in ra_geom.items() if ra_lote.get(r) == lote])
+    limite_tol = limite_lote.buffer(TOL_LIMITE_LOTE)     # contêineres na divisa
     arv_ra = STRtree(list(ra_geom.values()))
     ra_ids = list(ra_geom.keys())
 
@@ -557,9 +567,9 @@ def slu_redesenhar_coleta(gdb_atual, rede_gdb, pasta_saida, regioes, vias_endere
             avisos.append(f"{cod}: ponto a ponto — {len(req)} trecho(s) de linha retirados "
                           "(o Roteiro 2026 não admite polilinha no ponto a ponto)")
             req = set()
-        fora = {i for i in req if not limite_lote.contains(rede.mid[i])}
+        fora = fora_do_lote(limite_lote, {i: rede.mid[i] for i in req})
         req -= fora
-        cts = [(g, a) for g, a in conts_por.get(cod, []) if limite_lote.contains(g)]
+        cts = [(g, a) for g, a in conts_por.get(cod, []) if limite_tol.contains(g)]
         base = [rede.geom[i] for i in req] or [g for g, _ in cts] or [pg]
         ra = ra_de(base)
         if ra is None or ra_lote.get(ra) != lote:
@@ -739,6 +749,16 @@ def _ogr(g):
     return ogr.CreateGeometryFromWkb(shapely.to_wkb(g))
 
 
+def poligono_valido(g):
+    """MultiPolygon válido para gravar: o .gdb arredonda as coordenadas (grade de 1 mm) e a
+    união pode deixar autointerseção (ex.: 102528 do CC01, 2026-12-03)."""
+    g = shapely.make_valid(shapely.set_precision(shapely.make_valid(g), 0.001))
+    partes = [x for x in getattr(g, "geoms", [g]) if x.geom_type == "Polygon" and x.area > 0.01]
+    partes += [y for x in getattr(g, "geoms", [g]) if x.geom_type == "MultiPolygon"
+               for y in x.geoms if y.area > 0.01]
+    return MultiPolygon(partes)
+
+
 def _gravar(gdb, resultado, lote_cod):
     ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
     lp = ds.GetLayerByName("lm_area_circuito_planejado")
@@ -749,7 +769,7 @@ def _gravar(gdb, resultado, lote_cod):
     for r in resultado:
         a = r["attrs"]
         f = ogr.Feature(lp.GetLayerDefn())
-        f.SetGeometry(_ogr(r["poligono"]))
+        f.SetGeometry(_ogr(poligono_valido(r["poligono"])))
         f.SetField("lote", lote_cod)
         for k, v in a.items():
             if v is None or lp.GetLayerDefn().GetFieldIndex(k) < 0:

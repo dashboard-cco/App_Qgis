@@ -25,6 +25,19 @@ def check(cond, msg):
         print("FALHOU:", msg)
 
 
+# via na divisa do lote (ex.: a estrada do 112807 entre Sobradinho II e Brazlândia): o meio do
+# trecho fica a poucos metros fora do limite e não pode sair do circuito
+from shapely.geometry import Point as _Pt, box as _box  # noqa: E402
+_lim = _box(0, 0, 1000, 1000)
+_fora = R.fora_do_lote(_lim, {1: _Pt(500, 500), 2: _Pt(1003, 500), 3: _Pt(1200, 500)})
+check(_fora == {3}, f"divisa do lote: 3 m fora fica, 200 m fora sai ({_fora})")
+# polígono que se cruza (gravata) sai válido para o .gdb
+from shapely.geometry import Polygon as _Pg  # noqa: E402
+_gv = R.poligono_valido(_Pg([(0, 0), (10, 10), (10, 0), (0, 10)]))
+check(_gv.is_valid and _gv.geom_type == "MultiPolygon" and abs(_gv.area - 50) < 1e-6,
+      f"polígono inválido vira MultiPolygon válido: {_gv.geom_type} {_gv.area}")
+
+
 def malha(path, sentidos):
     """Grade 4x4 de quarteirões de 200 m. sentidos: {ID: 'FT'|'TF'}."""
     srs = osr.SpatialReference()
