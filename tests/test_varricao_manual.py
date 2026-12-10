@@ -1,0 +1,363 @@
+# -*- coding: utf-8 -*-
+"""
+Testes das regras da Varrição Manual em 5x2 (src/qgis_ia/varricao_manual.py) e da ligação
+com a conferência do plano (slu_validar_gdb) e com o perfil SLU.
+
+Rodar com o Python do QGIS (precisa de osgeo e shapely, não precisa do QGIS aberto):
+    "C:\\Program Files\\QGIS 3.44.15\\bin\\python-qgis-ltr.bat" tests\\test_varricao_manual.py
+"""
+import math
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+PLUGIN = os.path.join(AQUI, "..", "src", "qgis_ia")
+sys.path.insert(0, PLUGIN)
+sys.path.insert(0, os.path.join(PLUGIN, "actions"))
+
+import varricao_manual as VM  # noqa: E402
+from osgeo import gdal, ogr, osr  # noqa: E402
+from shapely.geometry import LineString, Point, box  # noqa: E402
+
+FALHAS = []
+TOTAL = [0]
+
+
+def check(cond, msg):
+    TOTAL[0] += 1
+    print(("PASS  " if cond else "FAIL  ") + msg)
+    if not cond:
+        FALHAS.append(msg)
+
+
+SQS, TQS = (1, 0, 1, 0, 1, 0), (0, 1, 0, 1, 0, 1)
+SQ, TS, QS = (1, 0, 0, 1, 0, 0), (0, 1, 0, 0, 1, 0), (0, 0, 1, 0, 0, 1)
+D1 = (1, 1, 1, 1, 1, 1)
+
+
+def a1(i):
+    d = [0] * 6
+    d[i] = 1
+    return tuple(d)
+
+
+def circ(cod, dias, km=6.0, ra=1, turno="Diurno"):
+    return {"codigo": cod, "ra": ra, "turno": turno, "dias": dias, "km": km}
+
+
+# ------------------------------------------------------------------ contas simples
+def test_contas():
+    check(abs(VM.km_mes(6.3, 3) - 6.3 * 3 * 4.33) < 1e-9, "km por mês = km × dias × 4,33")
+    check(VM.classe(D1) == "D1" and VM.classe(SQS) == "A3" and VM.classe(SQ) == "A2"
+          and VM.classe(a1(5)) == "A1", "classe pelos dias")
+    check(VM.classe((0, 0, 0, 0, 0, 0, 1)) is None, "só domingo não é classe da 5x2")
+    check(VM.classe((1, 1, 1, 1, 0, 0)) is None, "4 dias fica fora do método")
+    check(VM.dias_semana([1, None, 1, 0, 1, 0, 1]) == SQS, "7 valores: o domingo sai")
+    check(VM.tamanho_medio_texto(2.89) == "TAMANHO MÉDIO GERAL: 5,78 km",
+          "tamanho médio 2,89 × 2 = 5,78 (pedido do usuário)")
+    check(VM.tamanho_medio_texto(2.8912) == "TAMANHO MÉDIO GERAL: 5,78 km",
+          "tamanho médio arredonda a média em 2 casas antes de dobrar")
+    check(VM.tamanho_medio_texto(2.8945873) == "TAMANHO MÉDIO GERAL: 5,78 km",
+          "tamanho médio arredonda uma vez só (2,8946 → 2,89; o plano real dá 5,78)")
+    r = VM.fechar([circ(1, D1, km=5.78947), circ(2, SQS, km=5.7891)])
+    check(abs(r["media_exata"] - (5.78947 * 6 + 5.7891 * 3) / 18) < 1e-12,
+          "fechamento devolve a média sem arredondar")
+    check(VM.folguistas_domingo(20) == 4 and VM.folguistas_domingo(21) == 5
+          and VM.folguistas_domingo(24, 6) == 4,
+          "folguistas do domingo: pessoas ÷ 5 na 5x2 (÷ 6 na 6x1), para cima")
+    check(abs(VM.km_mes_domingo(10, alterna=True) - 10 * 4.33 / 2) < 1e-9,
+          "faixa em domingos alternados conta metade")
+    check(VM.unidade_km([300.0, 250.0, 120.0]) == 0.001 and VM.unidade_km([6.3, 5.9]) == 1.0,
+          "sarjeta em metros (plano do edital) ou em km (plano atual)")
+    check(abs(VM.media_alvo(6000.0, 200) - 3.0) < 1e-12,
+          "meta = sarjeta da semana ÷ (2 × duplas × 5 dias)")
+
+
+# ------------------------------------------------------------------ fechamento
+def test_fechamento():
+    cs = [circ(1, D1), circ(2, D1),
+          circ(3, SQS), circ(4, SQS), circ(5, TQS),            # 1 par + 1 A3 avulso
+          circ(6, SQ), circ(7, TS), circ(8, QS), circ(9, SQ),  # 1 trio + 1 A2 avulso
+          circ(10, a1(5), km=6.7)]                             # acima do teto (6,7 > 6,6)
+    cs += [circ(11 + i, a1(i)) for i in range(5)] + [circ(16 + i, a1(i)) for i in range(5)]
+    cs.append(circ(30, (0, 0, 0, 0, 0, 0, 1)))                # só domingo
+    r = VM.fechar(cs)
+    L = r["linhas"]
+    check(len(L) == 1, "uma linha por RA e turno")
+    x = L[0]
+    check(x["equipes_6dias"] == 2 + 1 + 1 + 1, f"equipes de 6 dias = D1 + par + trio + A1 de "
+          f"sábado ({x['equipes_6dias']})")
+    check(x["duplas_5dias"] == 1, "cinco A1 de seg a sex = dupla de 5 dias")
+    check((x["avulsos_a3"], x["avulsos_a2"], x["avulsos_a1"]) == (1, 1, 0),
+          "avulsos: 1 A3 e 1 A2")
+    check(x["dias_avulso"] == 5, "dias de avulso = 3 × A3 + 2 × A2 + A1")
+    t = r["turnos"]["Diurno"]
+    check(t["folguistas"] == 2, f"folguistas = (5 folgas + 5 dias) ÷ 5 = 2 ({t['folguistas']})")
+    check(t["duplas"] == 5 + 1 + 2, f"duplas = equipes + duplas de 5 dias + folguistas "
+          f"({t['duplas']})")
+    check(t["duplas_6x1"] == 8, f"6x1 com os mesmos dias = dia mais cheio ({t['duplas_6x1']})")
+    check([a["codigo"] for a in r["acima"]] == [10], "circuito acima do teto")
+    check(r["domingo"] == [30] and r["n"] == len(cs) - 1, "só domingo fica fora do fechamento")
+    esperado = sum(c["km"] * sum(c["dias"][:6]) for c in cs) / (2 * sum(
+        sum(c["dias"][:6]) for c in cs))
+    check(abs(r["media"] - round(esperado, 3)) < 1e-9, "média = Σ km × dias ÷ (2 × Σ dias)")
+    check(not [a for a in r["avisos"] if "avulsos" in a], "1 A3 e 1 A2 avulsos não dão aviso")
+
+    # avisos: A1 de sábado demais, A3 avulsos demais, A3 fora do padrão, 4 dias, efetivo
+    cs2 = [circ(1, a1(5)), circ(2, a1(5)), circ(3, a1(0)),
+           circ(4, SQS), circ(5, SQS), circ(6, (1, 1, 1, 0, 0, 0)), circ(7, (1, 1, 1, 1, 0, 0))]
+    r2 = VM.fechar(cs2, efetivo={"Diurno": 1})
+    av = " | ".join(r2["avisos"])
+    check("A1 de sábado" in av, "aviso: A1 de sábado maior que a do dia útil mais fraco")
+    check("A3 avulsos" in av, "aviso: mais de 1 A3 avulso")
+    check("fora do padrão" in av, "aviso: A3 com dias fora do padrão")
+    check([c["codigo"] for c in r2["fora"]] == [7], "4 dias fica fora do método")
+    check("efetivo é 1" in av, "aviso: falta efetivo no turno")
+    check(r2["linhas"][0]["avulsos_a3"] == 3, "A3 fora do padrão conta como avulso")
+
+    # grupos de folga e turnos separados
+    cs3 = [circ(1, D1, ra=1), circ(2, D1, ra=1), circ(3, D1, ra=22), circ(4, D1, ra=22),
+           circ(5, D1, ra=22), circ(6, D1, ra=1, turno="Noturno")]
+    sozinhas = VM.fechar(cs3)
+    juntas = VM.fechar(cs3, grupos_folga={"Plano + Sudoeste": [1, 22]})
+    check(sozinhas["turnos"]["Diurno"]["folguistas"] == 2, "RAs sozinhas: 1 folguista em cada")
+    check(juntas["turnos"]["Diurno"]["folguistas"] == 1, "RAs próximas dividem o folguista")
+    check(juntas["turnos"]["Noturno"]["equipes_6dias"] == 1 and
+          juntas["turnos"]["Noturno"]["folguistas"] == 1, "noturno fecha à parte")
+    # cada A3 avulso pede um folguista (aqui: 2 A3 avulsos em RAs diferentes do grupo)
+    cs4 = [circ(1, SQS, ra=1), circ(2, SQS, ra=22)]
+    r4 = VM.fechar(cs4, grupos_folga={"G": [1, 22]})
+    check(r4["turnos"]["Diurno"]["folguistas"] == 2,
+          "cada A3 avulso pede um folguista (6 dias de avulso não cabem em 1)")
+    r5 = VM.fechar([circ(1, SQ, ra=1), circ(2, TS, ra=22)], grupos_folga={"G": [1, 22]})
+    check(r5["turnos"]["Diurno"]["folguistas"] == 1, "dois A2 avulsos cabem num folguista")
+
+
+# ------------------------------------------------------------------ geometria
+def test_geometria():
+    def L(x0, x1):
+        return LineString([(x0, 0), (x1, 0)])
+    e = VM.espalhado([L(0, 100), L(120, 200)])
+    check(e["pedacos"] == 1 and not e["motivos"], "linhas a até 30 m = mesmo pedaço")
+    e = VM.espalhado([L(0, 500), L(800, 1100)])
+    check(e["pedacos"] == 2 and e["maior_salto"] == 300.0 and
+          any("pedaço a 300 m" in m for m in e["motivos"]),
+          f"pedaço a 300 m do resto: aviso ({e['motivos']})")
+    e = VM.espalhado([L(0, 500), L(750, 1100)])
+    check(e["maior_salto"] == 250.0 and not e["motivos"],
+          f"pedaço a 250 m (no limite): sem aviso ({e['motivos']})")
+    e = VM.espalhado([L(0, 300), L(510, 700), L(910, 1000)])
+    check(any("entre pedaços" in m for m in e["motivos"]), "mais de 400 m andados: aviso")
+    e = VM.espalhado([L(i * 170, i * 170 + 100) for i in range(4)])
+    check(any("4 pedaços afastados" in m for m in e["motivos"]),
+          f"4 pedaços com mais de 60 m entre eles: aviso ({e['motivos']})")
+    e = VM.espalhado([L(i * 150, i * 150 + 100) for i in range(4)])
+    check(not e["motivos"], "4 pedaços a 50 m uns dos outros: sem aviso")
+    e = VM.espalhado([L(0, 300), L(400, 700), L(800, 1000)])
+    check(any("espalhado por 1000 m" in m for m in e["motivos"]),
+          f"3 pedaços espalhados por mais de 800 m: aviso ({e['motivos']})")
+    e = VM.espalhado([L(0, 500), L(700, 750)])
+    check(any("anda 200 m para fazer 50 m" in m for m in e["motivos"]),
+          f"anda mais do que o pedaço: aviso ({e['motivos']})")
+    g = ogr.CreateGeometryFromWkt("MULTILINESTRING((0 0,500 0),(800 0,1100 0))")
+    ps = VM.partes(g)
+    check(len(ps) == 2 and VM.espalhado(ps)["maior_salto"] == 300.0, "partes de geometria OGR")
+    check(abs(VM.distancia_borda(Point(50, 0.5), box(0, 0, 100, 50)) - 0.5) < 1e-9,
+          "distância do ponto até a borda")
+
+
+# ------------------------------------------------------------------ pontos de apoio
+def test_pontos_apoio(tmp):
+    A, B = box(0, 0, 100, 100), box(120, 0, 220, 100)
+    lug = [(VM.chave_lugar(110, 50, "Posto 1"), Point(110, 50)),      # entre os dois (10 m)
+           (VM.chave_lugar(50, 50, "Posto 2"), Point(50, 50)),        # dentro de A
+           (VM.chave_lugar(50, 50, "POSTO 2 "), Point(50, 50)),       # o mesmo lugar
+           (VM.chave_lugar(1000, 50, "Posto 3"), Point(1000, 50))]    # longe de tudo
+    ligs, longe = VM.ligar_pontos_apoio(lug, {"A": A, "B": B})
+    por = {}
+    for k, c, d in ligs:
+        por.setdefault(k[2], []).append(c)
+    check(sorted(por["posto 1"]) == ["A", "B"], "ponto entre dois circuitos vai para os dois")
+    check(por["posto 2"] == ["A"], "ponto dentro de um circuito vai só para ele")
+    check(len(ligs) == 4, "mesmo lugar (posição e nome) conta uma vez")
+    check(por["posto 3"] == ["B"] and longe and longe[0][1] == "B",
+          "ponto longe de tudo vai para o mais perto e sai na lista dos longe")
+
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(31983)
+    plano = os.path.join(tmp, "plano.gpkg")
+    ds = ogr.GetDriverByName("GPKG").CreateDataSource(plano)
+    lyr = ds.CreateLayer("lm_area_circuito_planejado", srs, ogr.wkbPolygon)
+    lyr.CreateField(ogr.FieldDefn("codigo_circuito", ogr.OFTInteger64))
+    for cod, wkt in ((131001, "POLYGON((0 0,100 0,100 100,0 100,0 0))"),
+                     (131002, "POLYGON((120 0,220 0,220 100,120 100,120 0))")):
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+        f.SetField("codigo_circuito", cod)
+        lyr.CreateFeature(f)
+    ds = None
+    ent = os.path.join(tmp, "apoio.shp")
+    ds = ogr.GetDriverByName("ESRI Shapefile").CreateDataSource(ent)
+    lyr = ds.CreateLayer("apoio", srs, ogr.wkbPoint, options=["ENCODING=UTF-8"])
+    lyr.CreateField(ogr.FieldDefn("ESTABELECI", ogr.OFTString))
+    lyr.CreateField(ogr.FieldDefn("CIRCUITO", ogr.OFTInteger64))
+    for x, nome, ant in ((110, "Padaria São João", 1), (50, "Posto", 2), (50, "posto", 2)):
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt(f"POINT({x} 50)"))
+        f.SetField("ESTABELECI", nome)
+        f.SetField("CIRCUITO", ant)
+        lyr.CreateFeature(f)
+    ds = None
+    saida = os.path.join(tmp, "apoio_novo.shp")
+    r = VM.pontos_apoio_por_circuito(ent, plano, saida)
+    check(r["lugares"] == 2 and r["registros"] == 3 and r["circuitos_com_ponto"] == 2,
+          f"arquivo de pontos de apoio: 2 lugares → 3 registros ({r})")
+    ds = ogr.Open(saida)
+    fs = [(f.GetField("ESTABELECI"), f.GetField("CIRCUITO"), f.GetField("CIRC_ANT"),
+           f.GetField("DIST_M")) for f in ds.GetLayer()]
+    ds = None
+    check(("Padaria São João", 131001, 1, 10.0) in fs and ("Padaria São João", 131002, 1, 10.0)
+          in fs, "registro por circuito, com circuito antigo, distância e acento")
+    check(os.path.exists(os.path.join(tmp, "apoio_novo.cpg")), "shapefile em UTF-8 (.cpg)")
+
+
+# ------------------------------------------------------------------ listas de duplas
+def test_listas(tmp):
+    arqs = []
+    for i, nome in enumerate(("VM e Dupla Lado Norte Diurno.pdf",
+                              "VM e Dupla LADO NORTE DIURNO (1).pdf",
+                              "VM e Dupla Noturno.pdf")):
+        a = os.path.join(tmp, nome)
+        open(a, "w").close()
+        t = time.time() - 1000 + [0, 500, 100][i]
+        os.utime(a, (t, t))
+        arqs.append(a)
+    v = [os.path.basename(a) for a in VM.listas_validas(arqs)]
+    check(v == ["VM e Dupla Noturno.pdf", "VM e Dupla LADO NORTE DIURNO (1).pdf"],
+          f"vale só a versão mais nova, lidas da mais antiga para a mais nova ({v})")
+    out, origem = VM.juntar_listas([("pdf", {"VM001": "pdf antigo", "VM002": "pdf"}),
+                                   ("xlsx", {"VM001": "planilha", "VM003": "planilha"}),
+                                   ("pdf", {"VM001": "pdf novo"})])
+    check(out == {"VM001": "pdf novo", "VM002": "pdf", "VM003": "planilha"},
+          "PDF ganha da planilha; a planilha completa o que falta")
+    check(origem["VM003"] == "xlsx" and origem["VM001"] == "pdf", "origem de cada VM")
+    check(VM.chave_vm("VM 18") == "VM018" and VM.chave_vm("vm-018") == "VM018"
+          and VM.chave_vm("sem número") is None, "chave do VM com 3 algarismos")
+
+
+# ------------------------------------------------------------------ perfil
+def test_perfil():
+    from planos import perfil
+    import dimensionamento as DM
+    p = perfil.perfil_slu_df()
+    textos = [r["descricao"] for r in p["regras"]]
+    check(sum(1 for t in textos if t.startswith("Varrição manual")) == len(VM.REGRAS),
+          "perfil SLU traz as regras da varrição manual")
+    check(not perfil.valida(p), "perfil continua válido no esquema")
+    check(all(r["tipo"] in perfil.TIPOS_REGRA for r in VM.REGRAS), "tipos de regra válidos")
+    txt = DM._textos_servico(p, "P5", ["varricao manual", "varrição manual"])
+    check(not any(DM._numero_antes(t, "equipes") for t in txt),
+          "as regras não mudam o nº de equipes lido pelo dimensionamento")
+
+
+# ------------------------------------------------------------------ conferência do plano
+def _feat(lyr, wkt, **attrs):
+    f = ogr.Feature(lyr.GetLayerDefn())
+    f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+    for k, v in attrs.items():
+        f.SetField(k, v)
+    lyr.CreateFeature(f)
+
+
+def test_conferencia(tmp):
+    import slu
+    r = slu.slu_criar_gdb("P5", 1, tmp, carregar=False)
+    gdb = r["gdb"]
+    ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    pol = ds.GetLayerByName("lm_area_circuito_planejado")
+    lin = ds.GetLayerByName("st_circuito_planejado")
+    pts = ds.GetLayerByName("st_circuito_inicio_fim")
+    q = ds.GetLayerByName("st_circuito_planejado_real")
+    x0, y0 = 190000, 8250000
+    # 130001: A3 seg-qua-sex, duas partes a 400 m e 7.000 m de sarjeta (acima do teto)
+    # 130002: A3 ter-qui-sáb compacto, com o ponto de fim a 0,5 m da borda
+    for cod, dx, dias, partes in ((130001, 0, dict(segunda=1, quarta=1, sexta=1), 2),
+                                  (130002, 2000, dict(terca=1, quinta=1, sabado=1), 1)):
+        xa = x0 + dx
+        wkt = f"(({xa-20} {y0-20},{xa+320} {y0-20},{xa+320} {y0+20},{xa-20} {y0+20},{xa-20} {y0-20}))"
+        if partes == 2:
+            xb = xa + 720
+            wkt += f",(({xb} {y0-20},{xb+100} {y0-20},{xb+100} {y0+20},{xb} {y0+20},{xb} {y0-20}))"
+        _feat(pol, f"MULTIPOLYGON({wkt})", codigo_circuito=cod, codigo_ra=11,
+              enderecamento="SHCES Quadra 1", horario_inicio="2024/01/01 06:30:00",
+              horario_termino="2024/01/01 14:50:00", id_tipo_equipamento=6,
+              local_destinacao="Transbordo", turno="Diurno", **dias)
+        for i in range(3):
+            _feat(lin, f"MULTILINESTRING(({xa+100*i} {y0},{xa+100*(i+1)} {y0}))",
+                  codigo_circuito=cod, deslocamento=0)
+        if partes == 2:     # rua no pedaço separado, a 430 m do resto
+            _feat(lin, f"MULTILINESTRING(({xb+10} {y0},{xb+90} {y0}))",
+                  codigo_circuito=cod, deslocamento=0)
+        _feat(pts, f"POINT({xa} {y0})", codigo_circuito=cod, endereco="SHCES Q1",
+              horario="2024/01/01 06:30:00", turno="Diurno", tipo=1)
+        yf = y0 + 19.5 if cod == 130002 else y0
+        if cod == 130002:
+            _feat(lin, f"MULTILINESTRING(({xa+300} {y0},{xa+300} {yf}))",
+                  codigo_circuito=cod, deslocamento=0)
+        _feat(pts, f"POINT({xa+300} {yf})", codigo_circuito=cod, endereco="SHCES Q1",
+              horario="2024/01/01 14:50:00", turno="Diurno", tipo=0)
+        _feat(q, f"MULTILINESTRING(({xa} {y0+5},{xa+300} {y0+5}))", codigo_circuito=cod)
+    ds = None
+    slu.slu_preencher_atributos(gdb, backup=False)
+    ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    q = ds.GetLayerByName("st_circuito_planejado_real")
+    for f in q:
+        if f.GetField("codigo_circuito") == 130001:
+            f.SetField("extensao_sarjeta", 7000.0)
+            q.SetFeature(f)
+    ds = None
+    xlsx = os.path.join(tmp, "conferencia.xlsx")
+    com = slu.slu_validar_gdb(gdb, relatorio_xlsx=xlsx)
+    sem = slu.slu_validar_gdb(gdb, regras_varricao=False)
+    from openpyxl import load_workbook
+    wb = load_workbook(xlsx)
+    check("Fechamento 5x2" in wb.sheetnames, "relatório .xlsx com a aba 'Fechamento 5x2'")
+    if "Fechamento 5x2" in wb.sheetnames:
+        vals = [c for row in wb["Fechamento 5x2"].iter_rows(values_only=True) for c in row]
+        check("Diurno" in vals and "Duplas na 6x1 (mesmos dias)" in vals and 130001 not in vals,
+              "aba do fechamento com o resumo por turno e por RA")
+    wb.close()
+    regras = {i["regra"] for i in com["itens"]}
+    check(com["erros"] == sem["erros"], "as regras do método só dão avisos (erros iguais)")
+    check("teto_varredor" in regras, "conferência: circuito acima do teto")
+    check("circuito_espalhado" in regras, "conferência: circuito espalhado (rua a 430 m do resto)")
+    check("ponto_borda" in regras, "conferência: ponto a menos de 1 m da borda")
+    check(not {"teto_varredor", "circuito_espalhado", "ponto_borda"} & {
+        i["regra"] for i in sem["itens"]}, "regras_varricao=False desliga as regras do método")
+    v = com.get("varricao_5x2") or {}
+    d = (v.get("turnos") or {}).get("Diurno") or {}
+    check(d.get("equipes_6dias") == 1 and d.get("folguistas") == 1 and d.get("duplas") == 2,
+          f"resumo 5x2: 1 par de A3 + 1 folguista ({d.get('equipes_6dias')}, "
+          f"{d.get('folguistas')}, {d.get('duplas')})")
+    check(abs(v.get("media_km_varredor", 0) - (7.0 * 3 + 0.3 * 3) / (2 * 6)) < 0.001,
+          "média em km com a sarjeta gravada em metros")
+    check("varricao_5x2" not in sem, "sem as regras, sem o resumo 5x2")
+
+
+if __name__ == "__main__":
+    test_contas()
+    test_fechamento()
+    test_geometria()
+    test_perfil()
+    tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
+    try:
+        test_pontos_apoio(tmp)
+        test_listas(tmp)
+        test_conferencia(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"{TOTAL[0] - len(FALHAS)} PASS, {len(FALHAS)} FAIL")
+    sys.exit(1 if FALHAS else 0)

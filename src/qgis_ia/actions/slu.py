@@ -21,8 +21,10 @@ from osgeo import gdal, ogr, osr
 
 try:
     from .. import edital_slu as E
+    from .. import varricao_manual as VM
 except ImportError:  # execução fora do pacote (testes)
     import edital_slu as E
+    import varricao_manual as VM
 
 
 _GEOM = {"Point": ogr.wkbPoint, "MultiLineString": ogr.wkbMultiLineString,
@@ -297,12 +299,15 @@ def _camada_quantificacao(gdb):
 
 
 def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
-                    relatorio_xlsx=None, carregar_erros=False, roteiro_2026=True):
+                    relatorio_xlsx=None, carregar_erros=False, roteiro_2026=True,
+                    regras_varricao=True):
     """Confere o .gdb contra o Roteiro de elaboração dos planos (antigo Anexo G): esquema,
     CRS, atributos (códigos, nomes, frequência, ciclo/semana, domínios) e regras
     topológicas. roteiro_2026: regras do Roteiro do Pregão 90005/2026 (sem circuito
-    misto). Devolve um resumo e os primeiros problemas; o relatório completo vai para
-    'relatorio_xlsx'."""
+    misto). regras_varricao: na Varrição Manual (P5), também as regras do método 5x2
+    (varricao_manual.py; teto, fechamento das equipes, circuito espalhado, ponto perto da
+    borda), como avisos, e o resumo em 'varricao_5x2'. Devolve um resumo e os primeiros
+    problemas; o relatório completo vai para 'relatorio_xlsx'."""
     servico, lote = _servico_lote_de_gdb(gdb_path, servico, lote)
     grupo = E.SERVICOS[servico]["grupo"]
     lote_cod = E.lote_codigo(servico, lote)
@@ -426,7 +431,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 if cod in poligonos:
                     poligonos[cod]["geom"] = poligonos[cod]["geom"].Union(g)
                 else:
-                    poligonos[cod] = {"geom": g, "ra": ra, "tipo_servico": ts, "fid": fid}
+                    poligonos[cod] = {"geom": g, "ra": ra, "tipo_servico": ts, "fid": fid,
+                                      "dias": dias, "turno": turno}
         _checa_sobreposicao_poligonos(rel, poligonos)
 
     # ------------------------------------------------ linhas
@@ -579,6 +585,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                                  "st_circuito_inicio_fim", fid=fid, codigo=cod, geom=g)
 
     # ------------------------------------------------ quantificação (varrição)
+    km_q = {}      # sarjeta por circuito (regras da varrição manual)
     if grupo == "varricao":
         lq, nome_q = _camada_quantificacao(gdb)
         qtd = {}
@@ -596,12 +603,20 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 ext = _val(f, cq, "extensao_sarjeta")
                 if ext is None or ext <= 0:
                     rel.erro("extensao_sarjeta", "Extensão de Sarjeta vazia ou zero", **ctx)
+                else:
+                    km_q[cod] = km_q.get(cod, 0.0) + float(ext)
         for cod in poligonos:
             n = qtd.get(cod, 0)
             if n != 1:
                 rel.erro("quantificacao", f"Circuito {cod} deve ter exatamente 1 Linha de "
                          f"Quantificação (tem {n})", nome_q, codigo=cod,
                          geom=poligonos[cod]["geom"])
+
+    # ------------------------------------------------ regras da varrição manual (5x2)
+    resumo_5x2 = None
+    if servico == "P5" and regras_varricao and poligonos:
+        resumo_5x2 = _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ,
+                                             linhas_por_circ)
 
     gdb = None
     erros = [i for i in rel.itens if i["nivel"] == "erro"]
@@ -622,11 +637,65 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                       "exceções (ruas sem saída, limite entre circuitos) que só o "
                       "técnico consegue marcar.",
     }
+    if resumo_5x2:
+        out["varricao_5x2"] = resumo_5x2
     if relatorio_xlsx:
         out["relatorio_xlsx"] = _salvar_relatorio(rel.itens, out, relatorio_xlsx)
     if carregar_erros:
         out["camada_erros"] = _camada_erros(rel.itens, os.path.basename(gdb_path))
     return out
+
+
+def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_circ):
+    """Regras do método da varrição manual em 5x2 (varricao_manual.py e
+    docs/regras-varricao-manual.md). Tudo como aviso: são regras da contratada, não do Roteiro
+    do órgão. O circuito espalhado é medido nas linhas da rota. Devolve o resumo do
+    fechamento das equipes."""
+    pol = "lm_area_circuito_planejado"
+    fator = VM.unidade_km(km_q.values())
+    circs = [{"codigo": cod, "ra": p.get("ra"), "turno": p.get("turno"),
+              "dias": p.get("dias") or (), "km": km_q.get(cod, 0.0) * fator}
+             for cod, p in poligonos.items()]
+    r = VM.fechar(circs, grupos_folga=VM.GRUPOS_FOLGA_DF)
+    for a in r["acima"]:
+        p = poligonos[a["codigo"]]
+        rel.aviso("teto_varredor", f"Circuito {a['codigo']} com {a['km_varredor']:.2f} km de "
+                  f"sarjeta por varredor (teto {VM.TETO_KM_VARREDOR:.2f})", pol, fid=p["fid"],
+                  codigo=a["codigo"], geom=p["geom"])
+    for c in r["fora"]:
+        p = poligonos[c["codigo"]]
+        rel.aviso("frequencia_metodo", f"Circuito {c['codigo']} com {c['dias']} dias de segunda "
+                  "a sábado: o método 5x2 fecha só D1, A3, A2 e A1", pol, fid=p["fid"],
+                  codigo=c["codigo"], geom=p["geom"])
+    for m in r["avisos"]:
+        if "acima do teto" not in m:          # o teto já saiu circuito por circuito
+            rel.aviso("fechamento_5x2", m, pol)
+    for cod, linhas in linhas_por_circ.items():
+        p = poligonos.get(cod)
+        if p is None:
+            continue
+        try:
+            e = VM.espalhado([x for g in linhas for x in VM.partes(g)])
+        except Exception:   # geometria que o OGR não mede não impede a conferência
+            continue
+        if e["motivos"]:
+            rel.aviso("circuito_espalhado", f"Circuito {cod}: " + "; ".join(e["motivos"]), pol,
+                      fid=p["fid"], codigo=cod, geom=p["geom"])
+    for cod, pts in pontos_por_circ.items():
+        p = poligonos.get(cod)
+        if p is None:
+            continue
+        for fid, g in pts:
+            if p["geom"].Contains(g):
+                d = VM.distancia_borda(g, p["geom"])
+                if d < VM.PONTO_BORDA_M:
+                    rel.aviso("ponto_borda", f"Ponto a {d:.2f} m da borda do polígono "
+                              f"(mínimo {VM.PONTO_BORDA_M:.0f} m)", "st_circuito_inicio_fim",
+                              fid=fid, codigo=cod, geom=g)
+    return {"circuitos": r["n"], "media_km_varredor": r["media"],
+            "meta_km_varredor": VM.MEDIA_ALVO_KM_VARREDOR, "teto_km_varredor": VM.TETO_KM_VARREDOR,
+            "acima_do_teto": len(r["acima"]), "tamanho_medio": VM.tamanho_medio_texto(r["media_exata"]),
+            "turnos": r["turnos"], "por_ra": r["linhas"], "so_domingo": len(r["domingo"])}
 
 
 def _checa_lote(rel, valor, esperado, ctx):
@@ -843,9 +912,46 @@ def _salvar_relatorio(itens, resumo, path):
     w2.freeze_panes = "A2"
     for col, w in zip("ABCDEFGH", (8, 22, 28, 8, 16, 90, 14, 14)):
         w2.column_dimensions[col].width = w
+    if resumo.get("varricao_5x2"):
+        _aba_fechamento_5x2(wb, resumo["varricao_5x2"], Font)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     wb.save(path)
     return path
+
+
+def _aba_fechamento_5x2(wb, v, Font):
+    """Aba do relatório com o fechamento das equipes da varrição manual em 5x2."""
+    ws = wb.create_sheet("Fechamento 5x2")
+    ws.append(["Fechamento das equipes da varrição manual em 5x2 "
+               "(regras em docs/regras-varricao-manual.md do App_Qgis)"])
+    ws.append(["Média geral, km de sarjeta por varredor", v["media_km_varredor"]])
+    ws.append(["Meta de referência / teto", f"{v['meta_km_varredor']:.2f} / "
+               f"{v['teto_km_varredor']:.2f}"])
+    ws.append(["Circuitos acima do teto", v["acima_do_teto"]])
+    ws.append(["Texto do mapa A4", v["tamanho_medio"]])
+    ws.append([])
+    cab = ["Turno", "Circuitos", "Equipes de 6 dias", "Duplas de 5 dias", "Folguistas",
+           "Duplas na 5x2", "Duplas na 6x1 (mesmos dias)", "Média km/varredor"]
+    ws.append(cab)
+    for c in ws[ws.max_row]:
+        c.font = Font(bold=True)
+    for t, x in v["turnos"].items():
+        ws.append([t, x["circuitos"], x["equipes_6dias"], x["duplas_5dias"], x["folguistas"],
+                   x["duplas"], x["duplas_6x1"], x["media"]])
+    ws.append([])
+    cab = ["RA", "Turno", "Grupo de folga", "Circuitos", "D1", "A3", "A2", "A1",
+           "Equipes de 6 dias", "Duplas de 5 dias", "Avulsos A3", "Avulsos A2", "Avulsos A1",
+           "Média km/varredor", "Maior km/varredor"]
+    ws.append(cab)
+    for c in ws[ws.max_row]:
+        c.font = Font(bold=True)
+    for x in v["por_ra"]:
+        ws.append([x["ra"], x["turno"], x["grupo"], x["circuitos"], x["D1"], x["A3"], x["A2"],
+                   x["A1"], x["equipes_6dias"], x["duplas_5dias"], x["avulsos_a3"],
+                   x["avulsos_a2"], x["avulsos_a1"], x["media"], x["maior"]])
+    ws.column_dimensions["A"].width = 44
+    for col in "BCDEFGHIJKLMNO":
+        ws.column_dimensions[col].width = 14
 
 
 def _camada_erros(itens, nome_base):

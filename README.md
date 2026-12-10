@@ -82,6 +82,14 @@ serviço **antes** de criar, com os valores do edital (dá para mudar e *Recalcu
   **juntas** (começa na avenida mais movimentada e cresce rua vizinha por rua vizinha), para
   a equipe andar pouco entre uma rua e outra. O percurso a pé ignora a mão de direção,
   começa no próprio circuito e é repartido entre as **duplas**.
+- **Varrição manual em 5x2 (regras da Reformulação do P5):** teto de 3,30 km de sarjeta por
+  varredor, média geral perto da meta, equipes fechadas por RA e turno (D1, pares de A3,
+  trios de A2, A1 em seis ou dupla de 5 dias), folguistas por grupo de RAs próximas,
+  circuito compacto, barreiras, sarjeta que acompanha a rua, mapas A4 por circuito com os
+  pontos de apoio. Tudo em [docs/regras-varricao-manual.md](docs/regras-varricao-manual.md);
+  as contas em `src/qgis_ia/varricao_manual.py`. A conferência do plano de varrição manual
+  (`slu_validar_gdb`) avisa o que foge dessas regras e traz o resumo do fechamento
+  (`varricao_5x2`).
 - **Varrição mecanizada:** avenidas; km por varredeira/turno (também em sarjetas) →
   circuitos em rodízio.
 - A varrição manual e a mecanizada saem **sempre em arquivos separados** (pasta, mapa,
@@ -231,4 +239,5 @@ No QGIS: *Complementos → Gerenciar e instalar complementos → Instalar a part
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_planos_frota.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_planos_importacao.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_projetos.py
+"C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_varricao_manual.py
 ```

@@ -418,6 +418,12 @@ def perfil_slu_df():
         {"descricao": "Textos em Word, Arial 12 no corpo e 14 nos títulos.", "tipo": "formato",
          "fonte": {"documento": edital, "paginas": ""}},
     ]
+    # método da varrição manual em 5x2 (Reformulação do P5, dez/2026): regras da contratada
+    try:
+        from .. import varricao_manual as VM
+    except ImportError:
+        import varricao_manual as VM
+    p["regras"] += [dict(r, fonte=dict(r["fonte"])) for r in VM.REGRAS]
     p["recursos"], p["equipes"] = _recursos_slu(E, edital)
     p["turnos"] = _turnos_slu(edital)
     p["_meta"]["origem"] = "perfil pronto SLU-DF (edital_slu.py)"
