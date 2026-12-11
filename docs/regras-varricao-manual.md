@@ -180,6 +180,13 @@ edital pede").
 - **Polígonos:**
   - sem sobreposição e sem buracos;
   - a linha de eixo fica dentro do próprio polígono.
+- **A rota (planejado) nunca sai do próprio polígono; a sarjeta (quantificação) pode sair:**
+  - vale também para a ponta do trecho que vai até a rua do vizinho no cruzamento;
+  - quando o usuário ajusta a rota pela sarjeta, é o polígono que acompanha:
+    - a divisa é refeita pela linha mais perto (rota e sarjeta, a cada 1 m), só numa faixa em volta do que mudou;
+    - a ponta leva junto o pedacinho do polígono vizinho, sem chegar a menos de 2 cm da rota dele;
+    - o vão estreito sem polígono, onde a ponta passa, entra no circuito dela;
+  - a conferência do plugin (`linha_dentro_poligono`) dá erro com tolerância de 1 cm.
 - **Cruzamento entre circuitos diferentes:**
   - o polígono é quebrado no meio-fio;
   - quem fica com o cruzamento:
