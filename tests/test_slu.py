@@ -306,11 +306,34 @@ def test_atualizar_dias(tmp):
           f"frequência: {f.GetField('frequencia')}")
 
 
+def test_sobreposicao_dia_noite():
+    """Polígonos de turnos diferentes um sobre o outro (área varrida de dia e de noite) não são a
+    sobreposição comum: saem como 'poligono_dia_noite'. Mesmo turno continua 'poligono_overlap'."""
+    def q(x0):
+        return ogr.CreateGeometryFromWkt(f"POLYGON(({x0} 0,{x0 + 100} 0,{x0 + 100} 100,{x0} 100,{x0} 0))")
+    rel = slu._Relatorio()
+    slu._checa_sobreposicao_poligonos(rel, {
+        1: {"geom": q(0), "fid": 1, "turno": "Diurno"},
+        2: {"geom": q(50), "fid": 2, "turno": "Noturno"},      # dia x noite: 5.000 m²
+        3: {"geom": q(400), "fid": 3, "turno": "Diurno"},
+        4: {"geom": q(450), "fid": 4, "turno": "Diurno"},      # mesmo turno: 5.000 m²
+        5: {"geom": q(900), "fid": 5, "turno": "Noturno"},     # sozinho
+    })
+    regras = sorted((i["regra"], i["codigo_circuito"]) for i in rel.itens)
+    check(regras == [("poligono_dia_noite", 1), ("poligono_overlap", 3)],
+          f"dia x noite à parte, mesmo turno como sobreposição: {regras}")
+    check(all(i["nivel"] == "aviso" for i in rel.itens), "os dois são aviso, não erro")
+    check(all("5000 m²" in i["mensagem"] for i in rel.itens), "área no texto")
+    dn = [i["mensagem"] for i in rel.itens if i["regra"] == "poligono_dia_noite"]
+    check(dn and "Diurno" in dn[0] and "Noturno" in dn[0], f"turnos no texto: {dn}")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
     test_frequencia_e_trimestre()
     test_recodificar_por_ra()
+    test_sobreposicao_dia_noite()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)

@@ -825,6 +825,15 @@ def _checa_sobreposicao_poligonos(rel, poligonos):
             inter = gi.Intersection(gj)
             area = inter.GetArea() if inter is not None else 0
             if area > 1.0:
+                ti, tj = poligonos[ci].get("turno"), poligonos[cj].get("turno")
+                if ti and tj and ti != tj:
+                    # área varrida duas vezes ao dia (de dia e de noite): o polígono da noite é igual
+                    # ao do dia, um sobre o outro. Não é erro; fica registrado à parte.
+                    rel.aviso("poligono_dia_noite", f"Polígonos dos circuitos {ci} ({ti}) e {cj} "
+                              f"({tj}) se sobrepõem em {area:.0f} m²: área varrida de dia e de "
+                              "noite (confira se a área é a mesma nos dois turnos)",
+                              "lm_area_circuito_planejado", fi, ci, inter)
+                    continue
                 rel.aviso("poligono_overlap", f"Polígonos dos circuitos {ci} e {cj} se sobrepõem "
                           f"em {area:.0f} m² (Must Not Overlap; exceção se a área é atendida "
                           "por dois circuitos)", "lm_area_circuito_planejado", fi, ci, inter)

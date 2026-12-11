@@ -206,6 +206,13 @@ edital pede").
   - o balão de retorno fica num circuito só;
   - sarjeta repetida só se for no mesmo circuito.
 - **Rua com circuito de dia e de noite:** o polígono fica com um só, e o eixo do outro passa por dentro dele (aceito).
+- **Área varrida duas vezes ao dia** (de dia e de noite, marcada pelo órgão ou pela empresa):
+  - a área é **exatamente a mesma** nos dois turnos: a sarjeta, a rota e o polígono da noite são os do dia, um sobre o outro;
+  - ficam de fora da noite só as vias marcadas como só de dia, com a faixa de polígono delas;
+  - passagem interna que só a noite tinha passa a ser também do dia;
+  - a divisão em circuitos pode ser diferente em cada turno (ex.: 2 circuitos de dia e 3 de noite);
+  - o meio-fio e as ruas da noite fora da área marcada não mudam;
+  - a conferência registra a sobreposição dia x noite à parte (`poligono_dia_noite`), não como erro.
 - **Passarelas e tesourinhas:** nos cruzamentos com elas, os polígonos podem ficar um sobre o outro. A conferência conta essas sobreposições à parte.
 - **Pontos de início e fim:**
   - ficam na ponta de uma linha do próprio circuito, dentro do polígono e a pelo menos **1 m** da borda;

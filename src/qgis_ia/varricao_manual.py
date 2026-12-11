@@ -365,6 +365,11 @@ def regras(par=None):
         _r("Varrição manual: pedaço do circuito do outro lado de um braço de lago não vale (não "
            "se atravessa a água); rua com circuito de dia e de noite pode ter o eixo de um dentro "
            "do polígono do outro.", "validacao", "5"),
+        _r("Varrição manual: área varrida duas vezes ao dia (de dia e de noite) é exatamente a "
+           "mesma nos dois turnos: a sarjeta, a rota e o polígono da noite são os do dia, um sobre "
+           "o outro, tirando só as vias marcadas como só de dia. A divisão em circuitos pode ser "
+           "diferente em cada turno; a sobreposição dia x noite é registrada à parte.",
+           "validacao", "5"),
         _r(f"Varrição manual: domingo em rodízio (cada equipe varre 1 domingo a cada "
            f"{T('turmas_domingo')}); folguistas do domingo = pessoas do domingo ÷ {d}, "
            "arredondado para cima; faixas varridas em domingos alternados contam metade do km do "
