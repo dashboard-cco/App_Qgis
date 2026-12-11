@@ -283,12 +283,15 @@ edital pede").
 - **Escala nominal (planilha para preencher):**
   - separada por RA e turno (diurno, noturno e, na RA do domingo, o domingo); as equipes em ordem de circuito e,
     depois, os folguistas;
-  - uma pessoa por linha, com a matrícula numa coluna só. A matrícula é **texto**: com o zero da frente, "0123" e "123"
-    podem ser pessoas diferentes;
+  - uma pessoa por linha, com a matrícula numa coluna só. A matrícula é **número**: o zero da frente não conta
+    ("0123" e "123" são a mesma matrícula), tanto na lista quanto na busca do nome;
   - o nome vem de uma aba "Funcionários" pela matrícula (PROCV). Os nomes nos dias do folguista e no domingo também são
     fórmula, ligados às linhas da equipe: trocou a matrícula, muda em todo lugar;
-  - matrícula repetida com nomes diferentes nas listas é avisada (a fórmula acha só a primeira);
-  - ao refazer a escala, a matrícula digitada e as linhas acrescentadas em "Funcionários" ficam como estão.
+  - matrícula vazia ou que não é número (por exemplo, "-" no 3º varredor sem nome) = "falta a matrícula";
+  - **amarelo = erro na matrícula**, por formatação condicional (muda sozinho quando a matrícula muda): matrícula
+    repetida em "Funcionários" com nomes diferentes (a fórmula acha só a primeira) ou matrícula que não está lá;
+  - ao refazer a escala, a matrícula digitada e as linhas acrescentadas em "Funcionários" ficam como estão;
+  - depois que o Excel calcula, conferir os nomes e as linhas amarelas contra o esperado antes de trocar a planilha.
 - **Quadro para leigos:**
   - nunca mostrar dupla quebrada (por exemplo, 211,6);
   - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas.

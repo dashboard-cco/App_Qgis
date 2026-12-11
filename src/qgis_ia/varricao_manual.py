@@ -375,6 +375,10 @@ def regras(par=None):
            f"circuito de domingo na RA vizinha); folguistas do domingo = pessoas do domingo ÷ {d}, "
            "arredondado para cima; faixas varridas em domingos alternados contam metade do km do "
            "mês.", "dimensionamento", "6"),
+        _r("Varrição manual: na escala nominal, a matrícula é número (o zero da frente não conta: "
+           "\"0123\" = \"123\") e o nome vem da lista de funcionários pela matrícula; matrícula "
+           "repetida na lista com nomes diferentes, ou fora da lista, fica em amarelo.",
+           "formato", "7"),
         _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
            "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
            f"a até {T('apoio_raio_m')} m, ou para o mais perto. Tamanho médio = {tm}.", "formato",
@@ -874,6 +878,30 @@ def chave_vm(texto):
     """'VM 18', 'vm018', 'VM-18' → 'VM018' (3 algarismos)."""
     m = re.search(r"(\d+)", str(texto or ""))
     return f"VM{int(m.group(1)):03d}" if m else None
+
+
+def matricula(valor):
+    """Matrícula como número: o zero da frente não conta ('0123', 123 e 123.0 são a mesma;
+    decisão de 11/12/2026). None se vazia; o texto como está se não for número (ex.: '-' no
+    3º varredor sem nome, que na escala aparece como "falta a matrícula")."""
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    s = str(valor if valor is not None else "").strip()
+    if not s:
+        return None
+    return int(s) if s.isdigit() else s
+
+
+def matriculas_repetidas(pessoas):
+    """pessoas: [(matrícula, nome)]. {matrícula: [nomes]} das que aparecem com nomes
+    diferentes: vão em amarelo na escala, porque a busca do nome (PROCV) acha só o primeiro.
+    A mesma pessoa em duas listas (mesma matrícula e mesmo nome) não é erro."""
+    nomes = {}
+    for m, n in pessoas:
+        m, n = matricula(m), str(n or "").strip()
+        if isinstance(m, int) and n and n not in nomes.setdefault(m, []):
+            nomes[m].append(n)
+    return {m: ns for m, ns in nomes.items() if len(ns) > 1}
 
 
 def _turno(t):

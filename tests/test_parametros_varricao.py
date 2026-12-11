@@ -144,8 +144,10 @@ def test_valores():
 # ------------------------------------------------------------------ regras
 def test_regras():
     import dimensionamento as DM
-    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 18, "REGRAS = regras() com o padrão")
+    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 19, "REGRAS = regras() com o padrão")
     padrao = " ".join(r["descricao"] for r in VM.REGRAS)
+    check("o zero da frente não conta" in padrao and "fica em amarelo" in padrao,
+          "regra da matrícula na escala nominal (zero da frente; repetida em amarelo)")
     check("duas vezes ao dia" in padrao and "exatamente a mesma nos dois turnos" in padrao
           and "só de dia" in padrao, "regra da área varrida de dia e de noite")
     check("teto de 3,30 km" in padrao and "preferível até 3,15" in padrao and "2,88" in padrao
@@ -172,7 +174,7 @@ def test_regras():
                 {"dias_trabalho_semana": 6}, {"dias_trabalho_semana": 4},
                 {"tamanho_medio": "simples"}, {"max_avulsos_a3": 2, "turmas_domingo": 4}):
         rr = VM.regras(par)
-        ok = ok and len(rr) == 18 and not any(
+        ok = ok and len(rr) == 19 and not any(
             DM._numero_antes(x["descricao"], "equipes") for x in rr)
     check(ok, "nenhuma combinação escreve '<n> equipes' (o dimensionamento lê esse padrão)")
 

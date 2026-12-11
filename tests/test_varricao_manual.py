@@ -248,6 +248,13 @@ def test_listas(tmp):
     check(origem["VM003"] == "xlsx" and origem["VM001"] == "pdf", "origem de cada VM")
     check(VM.chave_vm("VM 18") == "VM018" and VM.chave_vm("vm-018") == "VM018"
           and VM.chave_vm("sem número") is None, "chave do VM com 3 algarismos")
+    check(VM.matricula("0123") == VM.matricula(123) == VM.matricula(123.0) == VM.matricula(" 00123 ") == 123
+          and VM.matricula("") is None and VM.matricula(None) is None and VM.matricula("-") == "-",
+          "matrícula: o zero da frente não conta; vazia = None; '-' fica como texto")
+    rep = VM.matriculas_repetidas([("0123", "ANA"), (123, "BIA"), ("77", "CAIO"), (77.0, "CAIO"),
+                                   ("-", "X"), ("-", "Y"), ("", "Z"), (88, "")])
+    check(rep == {123: ["ANA", "BIA"]},
+          f"matrícula repetida com nomes diferentes vai em amarelo; mesma pessoa em 2 listas não ({rep})")
 
 
 # ------------------------------------------------------------------ perfil
