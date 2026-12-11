@@ -51,6 +51,15 @@ def circ(cod, dias, km=6.0, ra=1, turno="Diurno"):
 # ------------------------------------------------------------------ contas simples
 def test_contas():
     check(abs(VM.km_mes(6.3, 3) - 6.3 * 3 * 4.33) < 1e-9, "km por mês = km × dias × 4,33")
+    check(math.ceil(VM.metros_para_compensar(4.37, 6, 1)) == 202 and math.ceil(VM.metros_para_compensar(4.37, 6, 2)) == 253
+          and math.ceil(VM.metros_para_compensar(4.37, 6, 3)) == 337,
+          "compensar 4,37 km/mês: pelo menos 202 m de D1 para A1, 253 m para A2, 337 m para A3")
+    check(abs(VM.km_mes(0.3, 1) - VM.km_mes(0.3, 6) + 6.495) < 1e-9, "300 m de D1 para A1 tiram 6,50 km/mês")
+    try:
+        VM.metros_para_compensar(4.37, 1, 6)
+        check(False, "rua para circuito com mais dias não compensa: erro")
+    except ValueError:
+        check(True, "rua para circuito com mais dias não compensa: erro")
     check(VM.classe(D1) == "D1" and VM.classe(SQS) == "A3" and VM.classe(SQ) == "A2"
           and VM.classe(a1(5)) == "A1", "classe pelos dias")
     check(VM.classe((0, 0, 0, 0, 0, 0, 1)) is None, "só domingo não é classe da 5x2")

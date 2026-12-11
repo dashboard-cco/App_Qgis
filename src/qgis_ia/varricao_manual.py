@@ -420,6 +420,16 @@ def km_mes(km, dias_por_semana, semanas=SEMANAS_MES):
     return km * dias_por_semana * semanas
 
 
+def metros_para_compensar(km_mes_a_mais, dias_de, dias_para, semanas=SEMANAS_MES):
+    """Quantos metros de sarjeta precisam passar de um circuito com `dias_de` dias por semana
+    para um com `dias_para` dias para o km/mês baixar `km_mes_a_mais`. Ex.: o plano novo passa
+    4,37 km/mês do de hoje; de D1 (6 dias) para A1 (1 dia) bastam 201,8 m; para A3, 336,4 m."""
+    tira = (dias_de - dias_para) * semanas
+    if tira <= 0:
+        raise ValueError("a rua só baixa o km/mês se for para um circuito com menos dias")
+    return max(0.0, km_mes_a_mais) * 1000.0 / tira
+
+
 def km_por_varredor(km_sarjeta, varredores=VARREDORES_POR_EQUIPE):
     return km_sarjeta / float(varredores)
 

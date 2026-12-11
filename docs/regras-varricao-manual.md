@@ -88,6 +88,11 @@ edital pede").
   - somar o km do grupo fechado (circuitos que só encostam entre si) e comparar com n × 6,60;
   - conferir se há sarjeta repetida.
 - O usuário pode decidir deixar um circuito acima do teto. A conferência só avisa.
+- **km por mês acima do de hoje:** o usuário pode compensar passando uma rua para um circuito de menos dias:
+  - a rua muda o km/mês em comprimento da sarjeta × (dias do destino − dias da origem) × 4,33;
+  - para baixar E km/mês, bastam E ÷ ((dias da origem − dias do destino) × 4,33) km (`metros_para_compensar()`);
+  - ex.: 4,37 km/mês a mais pedem pelo menos 202 m de D1 para A1, 253 m para A2 e 337 m para A3;
+  - ele escolhe a rua; o destino não pode passar do teto, e o número de equipes não muda.
 
 ## 3. Fechamento das equipes
 
@@ -213,7 +218,11 @@ edital pede").
     - se os dois seguem, ou os dois terminam, fica a via mais longa;
   - o eixo de quem perde recua 0,5 m para dentro do próprio polígono;
   - a largura da rua é medida pela sarjeta, entre 6 e 25 m do nó;
-  - se der menos de 60% da largura típica da área, usa a típica.
+  - se der menos de 60% da largura típica da área, usa a típica;
+  - quando uma rua troca de circuito, o cruzamento é refeito por essa regra:
+    - o eixo de quem passou a seguir é esticado até o nó, para a rota ficar contínua;
+    - o eixo de quem passou a perder recua até 0,5 m depois do meio-fio, medido na perpendicular (a rua chega na diagonal: o recuo ao longo da linha é maior);
+    - o ponto de início ou fim que estava no nó vai para a ponta nova.
 - **Pontas que não encostam** (consertar antes de dividir):
   - no T, a ponta solta é prolongada até a outra linha, se ela estiver a até 3,5 m;
   - na esquina (L), as duas pontas vão até o canto, se ele estiver a até 3,5 m;
