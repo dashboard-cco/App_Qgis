@@ -70,6 +70,8 @@ def test_contas():
           "folguistas do domingo: pessoas ÷ 5 na 5x2 (÷ 6 na 6x1), para cima")
     check(abs(VM.km_mes_domingo(10, alterna=True) - 10 * 4.33 / 2) < 1e-9,
           "faixa em domingos alternados conta metade")
+    check(any("só com equipes da RA do domingo" in r["descricao"] for r in VM.REGRAS),
+          "regra do domingo: rodízio só com equipes da RA do domingo (sem RAs vizinhas)")
     check(VM.unidade_km([300.0, 250.0, 120.0]) == 0.001 and VM.unidade_km([6.3, 5.9]) == 1.0,
           "sarjeta em metros (plano do edital) ou em km (plano atual)")
     check(abs(VM.media_alvo(6000.0, 200) - 3.0) < 1e-12,

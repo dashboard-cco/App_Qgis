@@ -230,6 +230,8 @@ edital pede").
   - o km do mês conta metade (`km_mes_domingo(alterna=True)`).
 - **Rodízio:**
   - cada circuito de domingo tem 1 equipe por turma (3 turmas), escolhida entre as equipes de 6 dias do diurno mais perto;
+  - essas equipes são só da RA do domingo (a RA central, onde ficam os circuitos de domingo). Equipes de RAs vizinhas
+    não entram, nem para um circuito de domingo que fica numa RA vizinha;
   - cada equipe varre 1 domingo a cada 3;
   - os folguistas do domingo são fixos e folgam sempre no mesmo dia;
   - a folga do domingo cai em dia diferente da folga normal, de preferência colada nela.
@@ -271,6 +273,15 @@ edital pede").
   - saldo de cada RA e turno: novo − hoje = chegam − saem + falta gente − sobram + 3º varredor
     novo − 3º varredor de hoje;
   - o 3º varredor de uma equipe que deixa de ter 3º conta como sobra do grupo.
+- **Escala nominal (planilha para preencher):**
+  - separada por RA e turno (diurno, noturno e, na RA do domingo, o domingo); as equipes em ordem de circuito e,
+    depois, os folguistas;
+  - uma pessoa por linha, com a matrícula numa coluna só. A matrícula é **texto**: com o zero da frente, "0123" e "123"
+    podem ser pessoas diferentes;
+  - o nome vem de uma aba "Funcionários" pela matrícula (PROCV). Os nomes nos dias do folguista e no domingo também são
+    fórmula, ligados às linhas da equipe: trocou a matrícula, muda em todo lugar;
+  - matrícula repetida com nomes diferentes nas listas é avisada (a fórmula acha só a primeira);
+  - ao refazer a escala, a matrícula digitada e as linhas acrescentadas em "Funcionários" ficam como estão.
 - **Quadro para leigos:**
   - nunca mostrar dupla quebrada (por exemplo, 211,6);
   - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas.

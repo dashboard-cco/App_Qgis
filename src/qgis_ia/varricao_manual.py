@@ -371,7 +371,8 @@ def regras(par=None):
            "diferente em cada turno; a sobreposição dia x noite é registrada à parte.",
            "validacao", "5"),
         _r(f"Varrição manual: domingo em rodízio (cada equipe varre 1 domingo a cada "
-           f"{T('turmas_domingo')}); folguistas do domingo = pessoas do domingo ÷ {d}, "
+           f"{T('turmas_domingo')}), só com equipes da RA do domingo (sem RAs vizinhas, nem para "
+           f"circuito de domingo na RA vizinha); folguistas do domingo = pessoas do domingo ÷ {d}, "
            "arredondado para cima; faixas varridas em domingos alternados contam metade do km do "
            "mês.", "dimensionamento", "6"),
         _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
