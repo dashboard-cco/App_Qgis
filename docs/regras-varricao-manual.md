@@ -303,6 +303,21 @@ edital pede").
     repetida em "Funcionários" com nomes diferentes (a fórmula acha só a primeira) ou matrícula que não está lá;
   - ao refazer a escala, a matrícula digitada e as linhas acrescentadas em "Funcionários" ficam como estão;
   - depois que o Excel calcula, conferir os nomes e as linhas amarelas contra o esperado antes de trocar a planilha.
+- **O que o usuário digitou não se perde (lição de 11/12/2026):** uma regravação trocou pela sugestão matrículas
+  digitadas à mão, sem erro nenhum, porque a leitura reconhecia a linha de pessoa pelo começo do texto da fórmula e a
+  fórmula tinha mudado. Por isso:
+  - reconhecer a linha pelo que a fórmula faz (a busca na lista), não pelo começo do texto dela;
+  - se a aba existe e a leitura não acha nenhuma linha, parar com erro (nunca seguir com "nada digitado");
+  - ida e volta: quem monta a aba lê de volta o que montou e confere que acha as mesmas matrículas;
+  - antes de trocar a planilha, comparar as matrículas das linhas de equipe com as da planilha de antes: têm de ser
+    iguais. Mudou uma, não grava;
+  - a mesma leitura serve a quem gera e a quem confere (um módulo só).
+- **A planilha é do usuário:** ele ordena tabelas, muda abas de lugar e põe linhas de título no meio. Então:
+  - conta corrida (coluna "Contagem") com fórmula que não depende da ordem das linhas (soma da 1ª linha da tabela
+    até a linha atual), e contagem de equipes pelas linhas que têm número de pessoas;
+  - aba refeita volta para o lugar onde estava;
+  - ordenar leva o texto, mas não a altura da linha: ajustar a altura depois;
+  - abas largas saem deitadas e ajustadas a 1 página de largura.
 - **Quadro para leigos:**
   - nunca mostrar dupla quebrada (por exemplo, 211,6);
   - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas.
