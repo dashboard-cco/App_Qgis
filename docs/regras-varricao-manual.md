@@ -318,9 +318,13 @@ edital pede").
   - aba refeita volta para o lugar onde estava;
   - ordenar leva o texto, mas não a altura da linha: ajustar a altura depois;
   - abas largas saem deitadas e ajustadas a 1 página de largura.
+- **Uma sugestão de nomes só:** a planilha não fica com duas abas que dão VM e nomes por regras diferentes (a sugestão
+  só pelo lugar e a que fecha dentro do grupo de RAs). Vale a da escala nominal; a outra sai.
 - **Quadro para leigos:**
   - nunca mostrar dupla quebrada (por exemplo, 211,6);
-  - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas.
+  - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas;
+  - ao contar equipes, dizer o que entra: as duplas de segunda a sábado são uma conta; as duplas de folguistas do
+    domingo entram à parte (não somar as duas sem avisar).
 - Nomes e matrículas são dados pessoais: **nunca** entram no repositório.
 
 ## 8. Mapas A4 por circuito e pontos de apoio
