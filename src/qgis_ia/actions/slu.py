@@ -436,6 +436,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                     poligonos[cod] = {"geom": g, "ra": ra, "tipo_servico": ts, "fid": fid,
                                       "dias": dias, "turno": turno}
         _checa_sobreposicao_poligonos(rel, poligonos)
+        _checa_buraco_de_outro_turno(rel, poligonos)
 
     # ------------------------------------------------ linhas
     precisa_linha = _circuitos_que_precisam(poligonos, grupo, "linha")
@@ -814,6 +815,19 @@ def _envelopes_cruzam(a, b):
     return not (a[1] < b[0] or b[1] < a[0] or a[3] < b[2] or b[3] < a[2])
 
 
+def _area_poligonal(g):
+    """Área só das partes de polígono. O OGR devolve área também para linha fechada (o resultado da interseção de
+    dois polígonos que só se tocam na borda de um buraco), o que acusava sobreposição que não existe."""
+    if g is None or g.IsEmpty():
+        return 0.0
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    if t in (ogr.wkbPolygon, ogr.wkbMultiPolygon):
+        return g.GetArea()
+    if t == ogr.wkbGeometryCollection:
+        return sum(_area_poligonal(g.GetGeometryRef(k)) for k in range(g.GetGeometryCount()))
+    return 0.0
+
+
 def _checa_sobreposicao_poligonos(rel, poligonos):
     itens = [(cod, p["geom"], p["geom"].GetEnvelope(), p["fid"]) for cod, p in poligonos.items()]
     for i in range(len(itens)):
@@ -823,7 +837,7 @@ def _checa_sobreposicao_poligonos(rel, poligonos):
             if not _envelopes_cruzam(ei, ej) or not gi.Intersects(gj):
                 continue
             inter = gi.Intersection(gj)
-            area = inter.GetArea() if inter is not None else 0
+            area = _area_poligonal(inter)
             if area > 1.0:
                 ti, tj = poligonos[ci].get("turno"), poligonos[cj].get("turno")
                 if ti and tj and ti != tj:
@@ -837,6 +851,44 @@ def _checa_sobreposicao_poligonos(rel, poligonos):
                 rel.aviso("poligono_overlap", f"Polígonos dos circuitos {ci} e {cj} se sobrepõem "
                           f"em {area:.0f} m² (Must Not Overlap; exceção se a área é atendida "
                           "por dois circuitos)", "lm_area_circuito_planejado", fi, ci, inter)
+
+
+def _checa_buraco_de_outro_turno(rel, poligonos, cobre=0.99, minimo=0.5):
+    """Buraco dentro do polígono de um circuito que está todo coberto pelo polígono de um circuito do outro turno:
+    sobra da regra antiga de não sobrepor dia e noite. O polígono de cada turno cobre a rua dele inteira (o miolo de
+    quarteirão, sem polígono de ninguém, não é acusado). O circuito só de domingo é um turno à parte."""
+    def turno(p):
+        dias = p.get("dias") or []
+        if len(dias) == 7 and dias[6] == 1 and not any(dias[:6]):
+            return "Domingo"
+        return p.get("turno")
+    itens = [(cod, p["geom"], p["geom"].GetEnvelope(), turno(p)) for cod, p in poligonos.items()]
+    for ci, gi, ei, ti in itens:
+        if not ti:
+            continue
+        for k in range(max(1, gi.GetGeometryCount()) if gi.GetGeometryName() == "MULTIPOLYGON" else 1):
+            parte = gi.GetGeometryRef(k) if gi.GetGeometryName() == "MULTIPOLYGON" else gi
+            if parte is None:
+                continue
+            for a in range(1, parte.GetGeometryCount()):        # anel 0 = borda de fora; os outros são buracos
+                buraco = ogr.Geometry(ogr.wkbPolygon)
+                buraco.AddGeometry(parte.GetGeometryRef(a).Clone())
+                area = buraco.GetArea()
+                if area < minimo:
+                    continue
+                eb = buraco.GetEnvelope()
+                coberto = 0.0
+                for cj, gj, ej, tj in itens:
+                    if (cj == ci or not tj or tj == ti or "Domingo" in (ti, tj) or not _envelopes_cruzam(eb, ej)
+                            or not buraco.Intersects(gj)):
+                        continue
+                    inter = buraco.Intersection(gj)
+                    coberto += _area_poligonal(inter)
+                if coberto >= cobre * area:
+                    rel.aviso("buraco_outro_turno", f"Polígono do circuito {ci} ({ti}) tem um buraco de "
+                              f"{area:.0f} m² coberto só pelo polígono do outro turno: o polígono de cada "
+                              "turno cobre a rua dele inteira", "lm_area_circuito_planejado",
+                              poligonos[ci].get("fid"), ci, buraco)
 
 
 def _extremos(g):

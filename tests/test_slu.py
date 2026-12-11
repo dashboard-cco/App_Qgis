@@ -328,12 +328,52 @@ def test_sobreposicao_dia_noite():
     check(dn and "Diurno" in dn[0] and "Noturno" in dn[0], f"turnos no texto: {dn}")
 
 
+def test_buraco_de_outro_turno():
+    """Buraco no polígono de dia coberto pelo polígono da noite é acusado; miolo de quarteirão (sem ninguém) não."""
+    dia = ogr.CreateGeometryFromWkt(
+        "POLYGON((0 0,100 0,100 100,0 100,0 0),(10 10,20 10,20 20,10 20,10 10),(50 50,80 50,80 80,50 80,50 50))")
+    noite = ogr.CreateGeometryFromWkt("POLYGON((5 5,25 5,25 25,5 25,5 5))")       # cobre só o buraco de 10 x 10
+    rel = slu._Relatorio()
+    slu._checa_buraco_de_outro_turno(rel, {
+        1: {"geom": dia, "fid": 1, "turno": "Diurno"},
+        2: {"geom": noite, "fid": 2, "turno": "Noturno"},
+    })
+    regras = [(i["regra"], i["codigo_circuito"]) for i in rel.itens]
+    check(regras == [("buraco_outro_turno", 1)], f"só o buraco coberto pela noite é acusado: {regras}")
+    check(rel.itens and "100 m²" in rel.itens[0]["mensagem"] and rel.itens[0]["nivel"] == "aviso",
+          f"área do buraco no texto, como aviso: {[i['mensagem'] for i in rel.itens]}")
+    rel2 = slu._Relatorio()
+    slu._checa_buraco_de_outro_turno(rel2, {1: {"geom": dia, "fid": 1, "turno": "Diurno"},
+                                             3: {"geom": noite, "fid": 3, "turno": "Diurno"}})
+    check(not rel2.itens, "polígono do mesmo turno no buraco não conta (é sobreposição comum)")
+    so_domingo = ogr.CreateGeometryFromWkt("POLYGON((45 45,85 45,85 85,45 85,45 45))")  # cobre o miolo de quarteirão
+    rel3 = slu._Relatorio()
+    slu._checa_buraco_de_outro_turno(rel3, {
+        1: {"geom": dia, "fid": 1, "turno": "Diurno", "dias": dias(SEG, TER, QUA, QUI, SEX, SAB)},
+        4: {"geom": so_domingo, "fid": 4, "turno": "Noturno", "dias": dias(DOM)},
+    })
+    check(not rel3.itens, f"circuito só de domingo é turno à parte: {[i['mensagem'] for i in rel3.itens]}")
+    # dois turnos com o MESMO buraco (miolo de quarteirão): a interseção do buraco com o outro é só a borda (linha
+    # fechada), e o OGR dá área para linha fechada. Não pode acusar nada.
+    mesmo = ogr.CreateGeometryFromWkt("POLYGON((0 0,100 0,100 100,0 100,0 0),(50 50,80 50,80 80,50 80,50 50))")
+    rel4 = slu._Relatorio()
+    slu._checa_buraco_de_outro_turno(rel4, {1: {"geom": ogr.CreateGeometryFromWkt(mesmo.ExportToWkt()), "fid": 1, "turno": "Diurno"},
+                                             2: {"geom": mesmo, "fid": 2, "turno": "Noturno"}})
+    check(not rel4.itens, f"mesmo buraco nos dois turnos não é buraco coberto: {[i['mensagem'] for i in rel4.itens]}")
+    cheio = ogr.CreateGeometryFromWkt("POLYGON((50 50,80 50,80 80,50 80,50 50))")     # encaixa exatamente no buraco
+    rel5 = slu._Relatorio()
+    slu._checa_sobreposicao_poligonos(rel5, {1: {"geom": mesmo, "fid": 1, "turno": "Diurno"},
+                                             2: {"geom": cheio, "fid": 2, "turno": "Diurno"}})
+    check(not rel5.itens, f"polígono que encaixa no buraco do outro não se sobrepõe: {[i['mensagem'] for i in rel5.itens]}")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
     test_frequencia_e_trimestre()
     test_recodificar_por_ra()
     test_sobreposicao_dia_noite()
+    test_buraco_de_outro_turno()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)

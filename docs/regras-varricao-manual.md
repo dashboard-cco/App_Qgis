@@ -212,7 +212,9 @@ edital pede").
   - passagem interna que só a noite tinha passa a ser também do dia;
   - a divisão em circuitos pode ser diferente em cada turno (ex.: 2 circuitos de dia e 3 de noite);
   - o meio-fio e as ruas da noite fora da área marcada não mudam;
-  - a conferência registra a sobreposição dia x noite à parte (`poligono_dia_noite`), não como erro.
+  - a conferência registra a sobreposição dia x noite à parte (`poligono_dia_noite`), não como erro;
+  - o polígono de **cada turno** cobre a rua dele inteira, mesmo onde há polígono do outro turno. Buraco ou falha no polígono de um turno ocupado só pelo polígono do outro turno é erro: sobra da regra antiga de não sobrepor dia e noite. A conferência avisa (`buraco_outro_turno`). O miolo de quarteirão, sem polígono de ninguém, não é buraco;
+  - no mapa A4 de cada circuito aparece só o polígono dele: uma falha assim aparece como buraco no trecho.
 - **Passarelas e tesourinhas:** nos cruzamentos com elas, os polígonos podem ficar um sobre o outro. A conferência conta essas sobreposições à parte.
 - **Pontos de início e fim:**
   - ficam na ponta de uma linha do próprio circuito, dentro do polígono e a pelo menos **1 m** da borda;
