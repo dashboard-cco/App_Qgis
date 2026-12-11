@@ -188,11 +188,24 @@ edital pede").
   - o buraco grande que é miolo de quarteirão fica.
 - **A rota (planejado) nunca sai do próprio polígono; a sarjeta (quantificação) pode sair:**
   - vale também para a ponta do trecho que vai até a rua do vizinho no cruzamento;
+  - a medida é a da topologia do órgão: regra "Must Be Inside", com tolerância de **1 mm**;
+    - acerto feito com tolerância maior (5 cm, ou uma folga de 2 cm em volta da rota do vizinho) deixa pontas de 1 mm a alguns centímetros de fora, e a topologia acusa todas;
   - quando o usuário ajusta a rota pela sarjeta, é o polígono que acompanha:
     - a divisa é refeita pela linha mais perto (rota e sarjeta, a cada 1 m), só numa faixa em volta do que mudou;
-    - a ponta leva junto o pedacinho do polígono vizinho, sem chegar a menos de 2 cm da rota dele;
+    - a ponta que termina em cima da rota do vizinho leva um triângulo fino do polígono dele, com o bico exatamente no fim do trecho. A divisa encosta na rota do vizinho só nesse ponto, e as duas rotas ficam dentro dos próprios polígonos;
+    - onde a rota corre rente à divisa, um pouco fora, entra a faixa entre ela e o polígono: o pedaço inteiro que está fora, esticado 5 mm para dentro em cada ponta e com 5 mm de folga;
     - o vão estreito sem polígono, onde a ponta passa, entra no circuito dela;
-  - a conferência do plugin (`linha_dentro_poligono`) dá erro com tolerância de 1 cm.
+    - o ponto de início ou fim que ficaria em cima da divisa nova vai antes para outra ponta livre da rota;
+    - lasquinha do vizinho que o corte solta vai para o circuito que encosta nela, mas o que acabou de entrar pelo acerto não é lasquinha;
+  - o banco arredonda os vértices para a grade de 1 mm, e um vértice novo desloca a divisa em até 0,7 mm. Por isso o acerto é conferido depois de gravado, e repetido se sobrar pedaço fora;
+  - a conferência do plugin (`linha_dentro_poligono`) dá erro com a tolerância da topologia (1 mm);
+  - para fechar um plano, validar também a topologia do ArcMap numa cópia e contar os erros de "Must Be Inside" que não são exceção: tem de dar zero;
+    - a validação do ArcMap só refaz as áreas alteradas dentro dele. O que é gravado por fora não marca área alterada, e a topologia guardada no banco fica mostrando a conta antiga, para mais ou para menos;
+    - para a conta real: numa cópia, acrescentar uma regra qualquer à topologia (isso marca o plano inteiro como alterado), validar e contar;
+    - a validação muda a geometria: junta os vértices que estão a menos de 1 mm uns dos outros. Por isso é feita numa cópia;
+  - bico de polígono com menos de 2 mm de largura some nessa validação, e a ponta de rota que só ele cobria volta a ficar fora. Onde a validação completa ainda acusar a ponta:
+    - no nó onde ela encontra rota de vizinho, o circuito fica com o setor em volta do trecho, até a bissetriz com cada ramo de rota do vizinho que sai do mesmo nó (no máximo 90 graus de cada lado, alguns centímetros de raio);
+    - onde não há rota de vizinho por perto, com um disco de 5 mm em volta da ponta.
 - **Cruzamento entre circuitos diferentes:**
   - o polígono é quebrado no meio-fio;
   - quem fica com o cruzamento:

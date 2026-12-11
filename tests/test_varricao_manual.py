@@ -370,6 +370,27 @@ def test_conferencia(tmp):
     check("varricao_5x2" not in sem, "sem as regras, sem o resumo 5x2")
 
 
+def test_rota_dentro(tmp):
+    """A rota fora do próprio polígono dá erro com a tolerância da topologia (1 mm): a
+    ponta que passa 5 mm da divisa é erro, e com 1 cm de tolerância ela passava."""
+    import slu
+    pasta = os.path.join(tmp, "dentro")
+    os.makedirs(pasta)
+    gdb = montar_gdb(pasta)
+    xa, y0 = 190000 + 2000, 8250000          # circuito 130002: o polígono vai até y0 + 20
+
+    def erros(mm):
+        ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
+        _feat(ds.GetLayerByName("st_circuito_planejado"),
+              f"MULTILINESTRING(({xa+100} {y0},{xa+100} {y0 + 20 + mm / 1000.0}))",
+              codigo_circuito=130002, deslocamento=0)
+        ds = None
+        r = slu.slu_validar_gdb(gdb, regras_varricao=False)
+        return sum(1 for i in r["itens"] if i["regra"] == "linha_dentro_poligono")
+    check(erros(0.5) == 0, "ponta da rota 0,5 mm fora do polígono: dentro da tolerância da topologia")
+    check(erros(5) == 1, "ponta da rota 5 mm fora do polígono: erro (Must Be Inside)")
+
+
 if __name__ == "__main__":
     test_contas()
     test_fechamento()
@@ -380,6 +401,7 @@ if __name__ == "__main__":
         test_pontos_apoio(tmp)
         test_listas(tmp)
         test_conferencia(tmp)
+        test_rota_dentro(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"{TOTAL[0] - len(FALHAS)} PASS, {len(FALHAS)} FAIL")

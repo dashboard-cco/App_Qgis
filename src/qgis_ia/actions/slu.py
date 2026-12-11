@@ -31,6 +31,9 @@ _GEOM = {"Point": ogr.wkbPoint, "MultiLineString": ogr.wkbMultiLineString,
          "MultiPolygon": ogr.wkbMultiPolygon}
 MAX_ITENS_RETORNO = 200
 TOL = 0.01  # tolerância geométrica, em metros
+# tolerância (cluster) da topologia do órgão: "Must Be Inside" é medido com ela. Com 1 cm
+# passavam pontas de rota de 1 mm a 1 cm fora do polígono, que a topologia do ArcMap acusa
+TOL_TOPOLOGIA = 0.001
 
 
 def _exc():
@@ -807,7 +810,7 @@ def _circuitos_que_precisam(poligonos, grupo, oque, roteiro_2026=False):
 def _dentro(g, pol):
     buf = pol.get("buf")
     if buf is None:
-        buf = pol["buf"] = pol["geom"].Buffer(TOL)
+        buf = pol["buf"] = pol["geom"].Buffer(TOL_TOPOLOGIA)
     return buf.Contains(g)
 
 
