@@ -245,17 +245,23 @@ edital pede").
     se houver um só;
   - se houver mais de um, ou nenhum, ele fica sem circuito de hoje e o planejamento decide;
   - o erro é avisado a quem cuida da planilha, que não é alterada.
+- **As RAs distantes fecham entre elas:**
+  - o número de varredores fecha dentro de cada grupo de RAs próximas; ninguém muda de grupo;
+  - cada dupla nova fica com um VM de hoje do próprio grupo e do mesmo turno;
+  - dupla sem VM no grupo = falta gente; VM sem dupla no grupo = sobra;
+  - dentro do grupo, quem sobra cobre o que falta: primeiro no mesmo turno, depois trocando de turno;
+  - o que ainda falta é reserva da região ou contratação; o que ainda sobra é remanejado;
+  - conferência: em cada grupo, novo − hoje = o que falta − o que sobra.
 - **Relação dos varredores por RA e onde falta gente:**
   - uma linha por pessoa: equipe nova, VM, turno, RA de hoje e RA nova;
   - situação de cada pessoa:
     - fica na mesma RA;
-    - vem de outra RA;
-    - falta gente: dupla nova sem VM;
+    - vem de outra RA do mesmo grupo;
+    - falta gente: dupla sem VM do próprio grupo;
     - falta nome: VM sem nome nas listas;
-  - saldo de cada RA e turno: novo − hoje = chegam − saem + falta gente + 3º varredor novo − 3º
-    varredor de hoje;
-  - o 3º varredor de uma equipe que deixa de ter 3º vai para onde falta, no mesmo turno;
-  - se faltar no outro turno, alguém troca de turno, ou entra uma reserva.
+  - saldo de cada RA e turno: novo − hoje = chegam − saem + falta gente − sobram + 3º varredor
+    novo − 3º varredor de hoje;
+  - o 3º varredor de uma equipe que deixa de ter 3º conta como sobra do grupo.
 - **Quadro para leigos:**
   - nunca mostrar dupla quebrada (por exemplo, 211,6);
   - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas.
