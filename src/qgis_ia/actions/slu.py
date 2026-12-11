@@ -595,6 +595,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     if grupo == "varricao":
         lq, nome_q = _camada_quantificacao(gdb)
         qtd = {}
+        sarjetas = []
         if lq is not None:
             cq = _Gdb.campos(lq)
             lq.ResetReading()
@@ -602,6 +603,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 fid, g = f.GetFID(), f.GetGeometryRef()
                 g = g.Clone() if g is not None else None
                 cod = _int(_val(f, cq, "codigo_circuito"))
+                if g is not None and cod is not None:
+                    sarjetas.append((fid, cod, g))
                 ctx = dict(camada=nome_q, fid=fid, codigo=cod, geom=g)
                 _checa_lote(rel, _val(f, cq, "lote"), lote_cod, ctx)
                 _checa_filho(rel, cod, _int(_val(f, cq, "codigo_ra")), poligonos, ctx)
@@ -617,6 +620,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 rel.erro("quantificacao", f"Circuito {cod} deve ter exatamente 1 Linha de "
                          f"Quantificação (tem {n})", nome_q, codigo=cod,
                          geom=poligonos[cod]["geom"])
+        _checa_sarjeta_dupla(rel, sarjetas, poligonos, nome_q)
 
     # ------------------------------------------------ regras da varrição manual (5x2)
     resumo_5x2 = None
@@ -812,6 +816,41 @@ def _dentro(g, pol):
     if buf is None:
         buf = pol["buf"] = pol["geom"].Buffer(TOL_TOPOLOGIA)
     return buf.Contains(g)
+
+
+def _checa_sarjeta_dupla(rel, sarjetas, poligonos, camada, minimo=0.05, perto=0.001):
+    """A mesma sarjeta em dois circuitos do mesmo turno conta o km duas vezes: erro (é a regra
+    Must Not Overlap da quantificação). Entre o diurno e o noturno, e com circuito só de
+    domingo, a repetição é do desenho e não entra. A sarjeta repetida fica com o circuito de
+    maior frequência."""
+    def semana(cod):
+        d = (poligonos.get(cod) or {}).get("dias") or []
+        return sum(1 for v in d[:6] if v)
+    itens = [(fid, cod, g, g.GetEnvelope()) for fid, cod, g in sarjetas
+             if not g.IsEmpty() and cod in poligonos and semana(cod) > 0]
+    for i, (fa, ca, ga, ea) in enumerate(itens):
+        faixa = None
+        for fb, cb, gb, eb in itens[i + 1:]:
+            if ca == cb or poligonos[ca].get("turno") != poligonos[cb].get("turno"):
+                continue
+            if not _envelopes_cruzam(ea, eb) or not ga.Intersects(gb):
+                continue
+            if faixa is None:
+                faixa = ga.Buffer(perto, 2)
+            inter = gb.Intersection(faixa)
+            if inter is None or inter.IsEmpty() or inter.GetDimension() < 1:
+                continue
+            # só conta pedaço contínuo com mais de 5 cm: onde as sarjetas só se cruzam ou se
+            # encostam na ponta, a faixa de 1 mm pega milímetros e não é repetição
+            partes = [inter] if inter.GetGeometryCount() == 0 else                 [inter.GetGeometryRef(k) for k in range(inter.GetGeometryCount())]
+            m = sum(x.Length() for x in partes if x.Length() > minimo)
+            if m > minimo:
+                if semana(ca) != semana(cb):
+                    quem = f"Fica com o de maior frequência ({ca if semana(ca) > semana(cb) else cb})"
+                else:
+                    quem = "Têm a mesma frequência: fica com o circuito em cujo polígono está"
+                rel.erro("sarjeta_dois_circuitos", f"{m:.1f} m de sarjeta estão nos circuitos {ca} e "
+                         f"{cb}, do mesmo turno: o km conta duas vezes. {quem}", camada, fb, cb, inter)
 
 
 def _envelopes_cruzam(a, b):

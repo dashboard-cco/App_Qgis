@@ -218,10 +218,17 @@ edital pede").
   - no T, a ponta solta é prolongada até a outra linha, se ela estiver a até 3,5 m;
   - na esquina (L), as duas pontas vão até o canto, se ele estiver a até 3,5 m;
   - ponta solta a até 8 m do eixo de outro circuito, apontando para ele, conta como T.
+- **Linhas de rota, uma a uma:**
+  - sem linha multiparte: cada parte vira uma linha simples, com os mesmos atributos;
+  - duas linhas do mesmo circuito que se cruzam são quebradas no ponto do cruzamento;
+  - trecho repetido dentro do mesmo circuito é aparado;
+  - passarela e tesourinha, dia x noite e domingo podem cruzar e repetir: é do desenho, e vira exceção na topologia.
 - **Pista dupla:** o trecho curto (até 20 m) de travessa preso entre dois cortes da mesma via principal (o canteiro) é apagado, e o polígono dele vai para a via principal.
 - **Limpeza:**
   - fiapos e espinhos com menos de 0,6 m de largura vão para o vizinho com maior divisa;
-  - nunca vai para o vizinho o pedaço onde passa a própria linha de eixo.
+  - nunca vai para o vizinho o pedaço onde passa a própria linha de eixo;
+  - sobreposição com menos de 1 m² entre vizinhos do mesmo turno é fiapo: fica com o circuito que tem rota nele (ou a rota mais perto) e sai do outro. As das passarelas ficam;
+  - para gravar polígono, arredondar na resolução do banco (0,1 mm). A grade de 1 mm desloca a divisa inteira e cria fiapos novos com os vizinhos.
 - **O meio-fio acompanha a rua:**
   - a sarjeta fica no circuito da rua que ela acompanha;
   - quando uma rua muda de circuito, todo o meio-fio dela vai junto;
@@ -230,7 +237,12 @@ edital pede").
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
   - o balão de retorno fica num circuito só;
-  - sarjeta repetida só se for no mesmo circuito.
+  - sarjeta repetida só se for no mesmo circuito;
+  - a mesma sarjeta em dois circuitos do **mesmo turno** conta o km duas vezes: é erro (`sarjeta_dois_circuitos`);
+    - ela fica com o circuito de **maior frequência** (mais dias de segunda a sábado);
+    - com a mesma frequência, fica com o circuito em cujo polígono está, ou com o da rota mais perto;
+    - o outro circuito perde o pedaço, e o km dele é recalculado;
+  - entre o diurno e o noturno, e com circuito só de domingo, a repetição é do desenho.
 - **Rua com circuito de dia e de noite:** o polígono fica com um só, e o eixo do outro passa por dentro dele (aceito).
 - **Área varrida duas vezes ao dia** (de dia e de noite, marcada pelo órgão ou pela empresa):
   - a área é **exatamente a mesma** nos dois turnos: a sarjeta, a rota e o polígono da noite são os do dia, um sobre o outro;
@@ -244,7 +256,13 @@ edital pede").
 - **Passarelas e tesourinhas:** nos cruzamentos com elas, os polígonos podem ficar um sobre o outro. A conferência conta essas sobreposições à parte.
 - **Pontos de início e fim:**
   - ficam na ponta de uma linha do próprio circuito, dentro do polígono e a pelo menos **1 m** da borda;
-  - padrão: início na ponta de via mais ao norte e fim na mais ao sul.
+  - padrão: início na ponta de via mais ao norte e fim na mais ao sul;
+  - ponto em cima de divisa é erro da topologia ("Must Be Properly Inside"). O ponto não vai para outra rua:
+    - o trecho recua 0,5 m da divisa e o ponto fica na ponta nova;
+    - onde o trecho chega em ângulo fechado na rota do vizinho, recua mais, de meio em meio metro, até a ponta ficar a 0,30 m da divisa;
+  - no nó onde as rotas de dois circuitos se encontram, a divisa passa pelo nó: cada circuito fica com o setor em volta da própria rota, até a bissetriz com a rota do vizinho;
+    - dar a um deles um disco em volta do nó deixa o ponto do outro colado na divisa;
+  - ponto que um acerto automático levou para longe volta para o lugar de antes.
 - **Edição à mão da sarjeta** (ArcMap ou QGIS): depois dela, recalcular `extensao_sarjeta`. A rota, a área e os pontos acompanham a sarjeta editada.
 
 ## 6. Domingo
@@ -376,6 +394,11 @@ edital pede").
   - criar uma trava (`GRAVANDO.txt`), que é apagada no fim;
   - se outra sessão estiver gravando, esperar.
 - **Nunca** restaurar o plano inteiro a partir de uma cópia: desfazer só o que mudou.
+- **Gravação por fora do ArcMap não marca área alterada:**
+  - a validação da topologia não refaz o que o script mexeu, e a lista de erros do usuário fica velha;
+  - depois de gravar, regravar a mesma geometria das feições mudadas numa sessão de edição do ArcGIS: a área fica marcada, e o "Validar" do usuário passa a refazê-la;
+  - de preferência com o ArcMap fechado. Com ele aberto a marcação entra, mas a sessão termina com erro de trava;
+  - ao validar aparecem também os erros que são do desenho (dia x noite, domingo, passarelas, pontas soltas), para marcar como exceção.
 - **Edição ao mesmo tempo com o usuário** (ArcMap):
   - avisar antes de gravar;
   - só gravar sem `*.ed.lock`;
@@ -407,6 +430,13 @@ do edital; sem `parametros`, os do padrão do método):
 | `circuito_espalhado` | os critérios do item 4 |
 | `ponto_borda` | ponto de início ou fim perto demais da borda do polígono (padrão 1 m) |
 | `parametros` | valor do edital que não vale (fica o padrão) ou valores que não combinam entre si |
+
+Na conferência geral da varrição (com ou sem as regras do método) há mais dois erros que vieram deste plano:
+
+| Regra | Erro |
+|---|---|
+| `linha_dentro_poligono` | rota fora do polígono do próprio circuito, com a tolerância da topologia (1 mm) |
+| `sarjeta_dois_circuitos` | a mesma sarjeta em dois circuitos do mesmo turno (5 cm ou mais em comum) |
 
 O relatório .xlsx da conferência ganha a aba "Fechamento 5x2", com a tabela "Parâmetros usados"
 (valor e origem: edital ou padrão do método). O resultado traz também `varricao_5x2`:

@@ -391,6 +391,27 @@ def test_rota_dentro(tmp):
     check(erros(5) == 1, "ponta da rota 5 mm fora do polígono: erro (Must Be Inside)")
 
 
+def test_sarjeta_dupla(tmp):
+    """A mesma sarjeta em dois circuitos do mesmo turno é erro (o km conta duas vezes)."""
+    import slu
+    pasta = os.path.join(tmp, "dupla")
+    os.makedirs(pasta)
+    gdb = montar_gdb(pasta)
+    conta = lambda: sum(1 for i in slu.slu_validar_gdb(gdb, regras_varricao=False)["itens"]
+                        if i["regra"] == "sarjeta_dois_circuitos")
+    check(conta() == 0, "sem sarjeta repetida: nenhum erro")
+    ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    q = ds.GetLayerByName("st_circuito_planejado_real")
+    x0, y0 = 190000, 8250000          # o 130002 ganha 50 m da sarjeta do 130001
+    for f in q:
+        if f.GetField("codigo_circuito") == 130002:
+            f.SetGeometry(ogr.CreateGeometryFromWkt(
+                f"MULTILINESTRING(({x0+2000} {y0+5},{x0+2300} {y0+5}),({x0+10} {y0+5},{x0+60} {y0+5}))"))
+            q.SetFeature(f)
+    ds = None
+    check(conta() == 1, "50 m de sarjeta em dois circuitos do mesmo turno: erro sarjeta_dois_circuitos")
+
+
 if __name__ == "__main__":
     test_contas()
     test_fechamento()
@@ -402,6 +423,7 @@ if __name__ == "__main__":
         test_listas(tmp)
         test_conferencia(tmp)
         test_rota_dentro(tmp)
+        test_sarjeta_dupla(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"{TOTAL[0] - len(FALHAS)} PASS, {len(FALHAS)} FAIL")
