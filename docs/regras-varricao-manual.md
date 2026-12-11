@@ -341,6 +341,25 @@ edital pede").
     repetida em "Funcionários" com nomes diferentes (a fórmula acha só a primeira) ou matrícula que não está lá;
   - ao refazer a escala, a matrícula digitada e as linhas acrescentadas em "Funcionários" ficam como estão;
   - depois que o Excel calcula, conferir os nomes e as linhas amarelas contra o esperado antes de trocar a planilha.
+- **Folgas na própria escala nominal (decisão de 11/12/2026):** os dias de folga e o domingo de cada pessoa já aparecem
+  na escala nominal; a planilha não tem abas de folga à parte (do domingo e da semana). O rodízio e as folgas continuam
+  montados e conferidos, porque a escala parte deles.
+- **Lista de funcionários × lista oficial de equipes (decisão de 11/12/2026):** conferir a lista de funcionários da
+  escala com a lista oficial (VM, matrícula e nome de cada pessoa), só lendo as duas (`comparar_nomes()`,
+  `matriculas_vizinhas()`, `matriculas_trocadas()`):
+  - pela matrícula (número; o zero da frente não conta): quem está nas duas, só numa e só na outra; para quem está nas
+    duas, o nome, o turno, o VM e o monitor;
+  - nomes: acento, caixa, pontuação, "(FÉRIAS)" e os conectores (DE, DA, DO, DOS, DAS, E) não contam. Nome com menos
+    sobrenomes ou com iniciais, na mesma ordem e com o mesmo primeiro nome, é a mesma pessoa abreviada (as iniciais
+    valem dos dois lados); letra, acento ou espaço diferente é "grafia";
+  - **mesma pessoa com matrícula diferente** só quando o VM amarra: mesmo VM e nome que não é diferente. Sem VM
+    (reserva, substituto), só com nome igual ou abreviado e números vizinhos (um algarismo diferente ou dois vizinhos
+    trocados, como "4512" e "4521"). Nome parecido sozinho não basta: "MARINA" e "MARIANA" são duas pessoas;
+  - o número da planilha que já é de outra pessoa com esse nome na lista oficial está certo (homônimos);
+  - nome só com o primeiro nome não serve para juntar ninguém;
+  - na escala nominal, apontar as equipes cujo VM tem outras pessoas na lista oficial;
+  - o resultado vai numa planilha à parte, uma aba por assunto. A lista de funcionários não muda sem o usuário dizer
+    qual número vale.
 - **O que o usuário digitou não se perde (lição de 11/12/2026):** uma regravação trocou pela sugestão matrículas
   digitadas à mão, sem erro nenhum, porque a leitura reconhecia a linha de pessoa pelo começo do texto da fórmula e a
   fórmula tinha mudado. Por isso:

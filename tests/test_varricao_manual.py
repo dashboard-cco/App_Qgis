@@ -262,6 +262,55 @@ def test_listas(tmp):
           f"matrícula repetida com nomes diferentes vai em amarelo; mesma pessoa em 2 listas não ({rep})")
 
 
+# ------------------------------------------------------------------ funcionários x lista oficial
+def test_funcionarios():
+    cn = VM.comparar_nomes
+    check(cn("JOÃO DA SILVA (FÉRIAS)", "joao da silva") == "igual",
+          "nome: acento, caixa e (FÉRIAS) não contam")
+    check(cn("MARIA DO C. FREITAS LIMA", "MARIA DO CARMO F. LIMA") == "abreviado"
+          and cn("OTAVIO DOS REIS", "OTAVIO REIS") == "abreviado"
+          and cn("PAULO ROBERTO NUNES", "PAULO NUNES") == "abreviado",
+          "nome abreviado: iniciais dos dois lados, conector e sobrenome a menos")
+    check(cn("RAFAELA SOUZA", "RAFAELA SOUSA") == "grafia"
+          and cn("PEDROHENRIQUE", "PEDRO HENRIQUE ALVES") == "grafia",
+          "grafia: letra trocada e espaço a menos")
+    check(cn("MARINA COSTA", "MARIANA COSTA") == "grafia" and cn("PAULO NUNES", "PEDRO NUNES") == "diferente"
+          and cn("LUCAS MOURA", "TIAGO REIS") == "diferente",
+          "nome parecido dá 'grafia' (não prova que é a mesma pessoa); primeiro nome diferente = diferente")
+    mv = VM.matriculas_vizinhas
+    check(mv("4512", 4521) and mv(4512, "04513") and not mv(4512, 4512) and not mv(4512, 2514)
+          and not mv(4512, 45120) and not mv(1234, 4321) and not mv("-", "-") and not mv(None, 1234),
+          "matrículas vizinhas: 1 algarismo diferente ou 2 vizinhos trocados; o zero da frente não conta")
+    oficial = [{"matricula": 4512, "nome": "ANA PAULA SOUZA LIMA", "vm": "VM 7"},  # outro nº no mesmo VM
+               {"matricula": 7310, "nome": "MARINA COSTA", "vm": 3},       # nome parecido em outro VM
+               {"matricula": "06021", "nome": "CARLOS EDUARDO MENDES"},    # sem VM, números vizinhos
+               {"matricula": 8800, "nome": "BRUNO ALVES", "vm": None},     # sem VM, número longe
+               {"matricula": 7731, "nome": "HELENA BARROS"},               # sem VM, vizinho, só grafia
+               {"matricula": 3301, "nome": "TIAGO REIS", "vm": 12},        # está certo na planilha
+               {"matricula": 5150, "nome": "JULIA", "vm": 15},             # só o primeiro nome
+               {"matricula": 2468, "nome": "PEDRO NUNES"},                 # homônimos de números vizinhos
+               {"matricula": 2486, "nome": "PEDRO NUNES", "vm": 21}]
+    planilha = [{"matricula": 9001, "nome": "ANA P. LIMA", "vm": 7},
+                {"matricula": 5800, "nome": "MARIANA COSTA", "vm": 9},
+                {"matricula": 6012, "nome": "CARLOS E. MENDES", "vm": 30},
+                {"matricula": 1188, "nome": "BRUNO ALVES", "vm": 31},
+                {"matricula": 7713, "nome": "HELENA BAROS", "vm": 40},
+                {"matricula": 3301, "nome": "TIAGO REIS", "vm": 12},
+                {"matricula": 3310, "nome": "TIAGO REIS", "vm": 12},
+                {"matricula": 5151, "nome": "JULIA SANTOS", "vm": 15},
+                {"matricula": 2486, "nome": "PEDRO NUNES", "vm": 21}]
+
+    def trocadas(of):
+        pares = VM.matriculas_trocadas(of, planilha)
+        return [(VM.matricula(p["matricula"]), f["matricula"]) for p, f in pares]
+    t = trocadas(oficial)
+    check(t == [(4512, 9001), (6021, 6012)],
+          f"mesma pessoa com outro número: no mesmo VM, ou sem VM com números vizinhos e nome igual ou "
+          f"abreviado; nome parecido sozinho, número longe, homônimo e só o primeiro nome não ({t})")
+    t = trocadas([dict(oficial[1], vm=9)])
+    check(t == [(7310, 5800)], f"no mesmo VM, o nome parecido vira par para conferir ({t})")
+
+
 # ------------------------------------------------------------------ perfil
 def test_perfil():
     from planos import perfil
@@ -417,6 +466,7 @@ if __name__ == "__main__":
     test_fechamento()
     test_geometria()
     test_perfil()
+    test_funcionarios()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
     try:
         test_pontos_apoio(tmp)

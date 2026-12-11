@@ -16,12 +16,16 @@ Aqui ficam:
       circuito espalhado (pedaços longe do corpo);
   - pontos de apoio ligados aos circuitos novos (para os mapas A4 por circuito);
   - versões das listas de duplas (nomes), o turno da lista contra a planilha de distribuição e
-    o tamanho médio do mapa.
+    o tamanho médio do mapa;
+  - a matrícula da escala nominal (número, repetidas) e a conferência da lista de funcionários
+    com a lista oficial de equipes (comparar nomes; a mesma pessoa com outro número).
 Só a biblioteca padrão; as funções de geometria aceitam geometrias OGR ou shapely, e a de
 arquivos usa osgeo.ogr (importado só nela)."""
+import difflib
 import math
 import os
 import re
+import unicodedata
 from collections import defaultdict
 
 # ------------------------------------------------------------------ parâmetros
@@ -380,7 +384,11 @@ def regras(par=None):
            "mês.", "dimensionamento", "6"),
         _r("Varrição manual: na escala nominal, a matrícula é número (o zero da frente não conta: "
            "\"0123\" = \"123\") e o nome vem da lista de funcionários pela matrícula; matrícula "
-           "repetida na lista com nomes diferentes, ou fora da lista, fica em amarelo.",
+           "repetida na lista com nomes diferentes, ou fora da lista, fica em amarelo. A lista de "
+           "funcionários é conferida com a lista oficial de equipes: a mesma pessoa com outro "
+           "número só no mesmo VM (sem VM, só com os números diferentes em um algarismo ou em dois "
+           "vizinhos trocados); nome parecido sozinho não basta. As folgas ficam na própria escala "
+           "nominal, sem abas de folga à parte.",
            "formato", "7"),
         _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
            "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
@@ -917,6 +925,116 @@ def matriculas_repetidas(pessoas):
         if isinstance(m, int) and n and n not in nomes.setdefault(m, []):
             nomes[m].append(n)
     return {m: ns for m, ns in nomes.items() if len(ns) > 1}
+
+
+# Lista de funcionários da escala x lista oficial de equipes (VM, matrícula e nome), decisão de
+# 11/12/2026: a mesma pessoa pode estar com o número errado de um dos lados.
+CONECTORES_NOME = frozenset({"DE", "DA", "DO", "DOS", "DAS", "E"})
+SEMELHANCA_GRAFIA = 0.85    # difflib: daqui para cima, nomes que diferem em letra, acento ou espaço
+_FERIAS = re.compile(r"\(?\s*F[ÉE]RIAS[^)]*\)?|/\s*F[ÉE]RIAS", re.I)
+
+
+def nome_limpo(nome):
+    """Nome para comparar: sem "(FÉRIAS)", maiúsculo, sem acento nem pontuação, espaços simples."""
+    t = unicodedata.normalize("NFD", _FERIAS.sub(" ", str(nome or "")))
+    t = "".join(c for c in t if not unicodedata.combining(c)).upper()
+    return " ".join(re.sub(r"[^A-Z ]", " ", t).split())
+
+
+def _partes_nome(nome):
+    return [p for p in nome_limpo(nome).split() if p not in CONECTORES_NOME]
+
+
+def _mesma_parte(a, b):
+    """'SILVA' = 'SILVA'; a inicial 'S' casa com o nome que começa por ela, dos dois lados."""
+    return a == b or (len(a) == 1 and b.startswith(a)) or (len(b) == 1 and a.startswith(b))
+
+
+def _abreviado(pa, pb):
+    """O nome mais curto cabe no mais longo, na mesma ordem (iniciais valem), com o mesmo
+    primeiro nome."""
+    curto, longo = (pa, pb) if len(pa) <= len(pb) else (pb, pa)
+    if not curto or not _mesma_parte(curto[0], longo[0]):
+        return False
+    j = 0
+    for p in curto:
+        while j < len(longo) and not _mesma_parte(p, longo[j]):
+            j += 1
+        if j == len(longo):
+            return False
+        j += 1
+    return True
+
+
+def comparar_nomes(a, b):
+    """'igual' (só acento, pontuação ou "(FÉRIAS)" diferente) | 'abreviado' (menos sobrenomes ou
+    iniciais; DE, DA, DOS... não contam) | 'grafia' (letra, acento ou espaço) | 'diferente'.
+    'grafia' não prova que é a mesma pessoa: "MARINA" e "MARIANA" também dão 'grafia'."""
+    la, lb = nome_limpo(a), nome_limpo(b)
+    if la == lb:
+        return "igual"
+    pa, pb = _partes_nome(a), _partes_nome(b)
+    if _abreviado(pa, pb):
+        return "abreviado"
+    if difflib.SequenceMatcher(None, la, lb).ratio() >= SEMELHANCA_GRAFIA:
+        return "grafia"
+    ja, jb = "".join(pa), "".join(pb)          # espaço a mais ou a menos ("JOAOPEDRO")
+    curto, longo = (ja, jb) if len(ja) <= len(jb) else (jb, ja)
+    parecido = difflib.SequenceMatcher(None, curto, longo[:len(curto) + 2]).ratio()
+    return "grafia" if curto and parecido >= SEMELHANCA_GRAFIA else "diferente"
+
+
+def matriculas_vizinhas(a, b):
+    """Erro de digitação provável: o mesmo número de algarismos e 1 diferente, ou 2 vizinhos
+    trocados ("4512" e "4521"). O zero da frente não conta."""
+    a, b = str(matricula(a)), str(matricula(b))
+    if len(a) != len(b) or a == b or not (a.isdigit() and b.isdigit()):
+        return False
+    dif = [i for i in range(len(a)) if a[i] != b[i]]
+    return len(dif) == 1 or (len(dif) == 2 and dif[1] == dif[0] + 1
+                             and a[dif[0]] == b[dif[1]] and a[dif[1]] == b[dif[0]])
+
+
+def _por_matricula(lista):
+    d = defaultdict(list)
+    for x in lista:
+        d[matricula(x.get("matricula"))].append(x)
+    return d
+
+
+def _tem_nome(pessoas, nome):
+    """Alguém da lista tem nome compatível (comparar_nomes não dá 'diferente')."""
+    return any(comparar_nomes(x.get("nome"), nome) != "diferente" for x in pessoas or ())
+
+
+def matriculas_trocadas(oficial, planilha):
+    """A mesma pessoa com matrícula diferente na lista oficial de equipes e na lista de
+    funcionários da escala (decisão de 11/12/2026). oficial, planilha: [{"matricula", "nome",
+    "vm"}], vm pode faltar. Devolve [(pessoa da oficial, linha da planilha)] quando:
+      - a planilha não tem a pessoa com o número da oficial (com nome compatível);
+      - o nome da oficial tem nome e sobrenome;
+      - o VM é o mesmo e o nome não é 'diferente' (comparar_nomes); sem VM para amarrar (reserva,
+        substituto), só com nome igual ou abreviado e matrículas vizinhas;
+      - o número da planilha não é de outra pessoa com esse nome na oficial (aí ele está certo).
+    Nome parecido sozinho não basta: duas pessoas podem ter nomes que diferem numa letra. Aqui
+    só se aponta; quem cuida da lista decide qual número vale."""
+    na_oficial, na_planilha = _por_matricula(oficial), _por_matricula(planilha)
+    linhas = [(f, matricula(f.get("matricula")), chave_vm(f.get("vm"))) for f in planilha]
+    pares = []
+    for p in oficial:
+        mp, vp, nome = matricula(p.get("matricula")), chave_vm(p.get("vm")), p.get("nome")
+        if not isinstance(mp, int) or len(_partes_nome(nome)) < 2 \
+                or _tem_nome(na_planilha.get(mp), nome):
+            continue
+        aceita = ("igual", "abreviado", "grafia") if vp else ("igual", "abreviado")
+        for f, mf, vf in linhas:
+            amarra = (vf == vp) if vp else matriculas_vizinhas(mp, mf)
+            if not isinstance(mf, int) or mf == mp or not amarra:
+                continue
+            if comparar_nomes(nome, f.get("nome")) in aceita \
+                    and not _tem_nome(na_oficial.get(mf), f.get("nome")):
+                pares.append((p, f))
+    return pares
 
 
 def _turno(t):
