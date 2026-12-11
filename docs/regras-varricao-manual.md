@@ -179,7 +179,13 @@ edital pede").
 
 - **Polígonos:**
   - sem sobreposição e sem buracos;
-  - a linha de eixo fica dentro do próprio polígono.
+  - a linha de eixo fica dentro do próprio polígono;
+  - depois de qualquer acerto, conferir se sobrou buraco pequeno, vão ou lasquinha:
+    - o buraco ou vão pequeno entra no polígono que está em volta;
+    - se o outro turno tem o mesmo vão no mesmo lugar, entra nos dois, para a área de dia e de noite continuar igual;
+    - pedacinho solto de um vizinho dentro do buraco sai do vizinho;
+    - lasquinha solta, sem rota, sai do circuito e vai para o vizinho que encosta nela;
+  - o buraco grande que é miolo de quarteirão fica.
 - **A rota (planejado) nunca sai do próprio polígono; a sarjeta (quantificação) pode sair:**
   - vale também para a ponta do trecho que vai até a rua do vizinho no cruzamento;
   - quando o usuário ajusta a rota pela sarjeta, é o polígono que acompanha:
