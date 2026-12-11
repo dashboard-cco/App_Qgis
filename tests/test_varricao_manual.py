@@ -70,6 +70,11 @@ def test_contas():
           "folguistas do domingo: pessoas ÷ 5 na 5x2 (÷ 6 na 6x1), para cima")
     check(abs(VM.km_mes_domingo(10, alterna=True) - 10 * 4.33 / 2) < 1e-9,
           "faixa em domingos alternados conta metade")
+    check(VM.TURMAS_DOMINGO == 2 and [VM.ciclo_do_domingo(w) for w in range(1, 6)] == [1, 2, 1, 2, 1]
+          and [VM.ciclo_do_domingo(w, 3) for w in range(1, 5)] == [1, 2, 3, 1],
+          "domingo em 2 ciclos: Ciclo 1 na 1ª semana, Ciclo 2 na 2ª, e volta (cada equipe de 15 em 15 dias)")
+    check(all(VM.faixa_do_domingo(w) == VM.ciclo_do_domingo(w) for w in range(1, 9)),
+          "com 2 ciclos, cada ciclo faz sempre a mesma faixa alternada (ex.: Eixão Sul no Ciclo 1)")
     check(any("só com equipes da RA do domingo" in r["descricao"] for r in VM.REGRAS),
           "regra do domingo: rodízio só com equipes da RA do domingo (sem RAs vizinhas)")
     check(VM.unidade_km([300.0, 250.0, 120.0]) == 0.001 and VM.unidade_km([6.3, 5.9]) == 1.0,

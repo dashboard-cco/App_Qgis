@@ -30,7 +30,7 @@ ajustáveis (`PARAMETROS` em `varricao_manual.py`). O que o edital não diz fica
 | `teto_preferido_km_varredor` | 3,15 | até onde é preferível ficar |
 | `media_alvo_km_varredor` | 2,88 | meta da média geral do plano |
 | `tamanho_medio` | por_dia | como calcular o tamanho médio do mapa (`por_dia` ou `simples`, item 8) |
-| `turmas_domingo` | 3 | rodízio do domingo: 1 domingo a cada N |
+| `turmas_domingo` | 2 | ciclos do rodízio do domingo: 1 domingo a cada N (era 3 até 11/12/2026) |
 | `max_avulsos_a3`, `_a2`, `_a1` | 1, 2, 4 | avulsos por RA e turno, no máximo |
 | `encosta_m`, `vizinha_m` | 30, 120 | ruas do mesmo bloco e rua vizinha (m) |
 | `salto_bloco_m`, `isolado_max_m` | 250, 700 | pedaço separado do corpo e bloco isolado (m) |
@@ -235,11 +235,16 @@ edital pede").
 - **Faixas varridas em domingos alternados** (ex.: Faixas do Eixão, Norte num domingo e Sul no outro):
   - é uma dupla que se alterna;
   - o km do mês conta metade (`km_mes_domingo(alterna=True)`).
-- **Rodízio:**
-  - cada circuito de domingo tem 1 equipe por turma (3 turmas), escolhida entre as equipes de 6 dias do diurno mais perto;
+- **Rodízio em 2 ciclos** (decisão de 11/12/2026; antes eram 3 turmas):
+  - Ciclo 1 = domingo da 1ª semana, Ciclo 2 = domingo da 2ª semana, e volta para o Ciclo 1
+    (`ciclo_do_domingo`);
+  - os circuitos de domingo são varridos todo domingo; só as faixas alternadas (Eixão) são de 15 em 15 dias. Com 2
+    ciclos, cada equipe de faixa faz sempre a mesma: Ciclo 1 a dos domingos ímpares, Ciclo 2 a dos pares
+    (`faixa_do_domingo`);
+  - cada circuito de domingo tem 1 equipe por ciclo, escolhida entre as equipes de 6 dias do diurno mais perto;
   - essas equipes são só da RA do domingo (a RA central, onde ficam os circuitos de domingo). Equipes de RAs vizinhas
     não entram, nem para um circuito de domingo que fica numa RA vizinha;
-  - cada equipe varre 1 domingo a cada 3;
+  - cada equipe varre 1 domingo a cada 2 (de 15 em 15 dias);
   - os folguistas do domingo são fixos e folgam sempre no mesmo dia;
   - a folga do domingo cai em dia diferente da folga normal, de preferência colada nela.
 

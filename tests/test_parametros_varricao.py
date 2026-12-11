@@ -77,7 +77,7 @@ def test_valores():
     check((pad["teto_km_varredor"], pad["teto_preferido_km_varredor"],
            pad["media_alvo_km_varredor"], pad["varredores_por_equipe"],
            pad["dias_trabalho_semana"], pad["semanas_mes"], pad["tamanho_medio"],
-           pad["turmas_domingo"]) == (3.30, 3.15, 2.88, 2, 5, 4.33, "por_dia", 3),
+           pad["turmas_domingo"]) == (3.30, 3.15, 2.88, 2, 5, 4.33, "por_dia", 2),
           "padrão do método = valores da Reformulação")
     check(pad["encosta_m"] == VM.ENCOSTA_M and pad["max_avulsos_a2"] == VM.MAX_AVULSOS["A2"]
           and all(pad["espalhado_" + k] == v for k, v in VM.ESPALHADO.items()),
@@ -152,7 +152,8 @@ def test_regras():
           and "só de dia" in padrao, "regra da área varrida de dia e de noite")
     check("teto de 3,30 km" in padrao and "preferível até 3,15" in padrao and "2,88" in padrao
           and "× 4,33" in padrao and "até 30 m" in padrao and "(5x2)" in padrao
-          and "÷ 5, arredondado" in padrao and "1 domingo a cada 3" in padrao,
+          and "÷ 5, arredondado" in padrao and "1 domingo a cada 2" in padrao
+          and "em 2 ciclos" in padrao,
           "regras com os valores padrão")
     r = VM.regras({"teto_km_varredor": "3,5", "media_alvo_km_varredor": 3,
                    "encosta_m": 40, "semanas_mes": "4,3"})

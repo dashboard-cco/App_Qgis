@@ -45,7 +45,8 @@ PONTA_M = 3.5                     # pontas que não encostam: prolonga até 3,5 
 PONTA_EIXO_M = 8.0                # ponta solta a até 8 m do eixo de outro circuito = T
 RECUO_M = 0.5                     # recuo do eixo para dentro do próprio polígono
 CANTEIRO_M = 20.0                 # pista dupla: travessa de até 20 m entre dois cortes
-TURMAS_DOMINGO = 3                # domingo em rodízio: cada equipe varre 1 domingo a cada 3
+TURMAS_DOMINGO = 2                # domingo em rodízio em 2 ciclos (1ª e 2ª semana): 1 domingo a cada 2
+#                                   (decisão de 11/12/2026; antes eram 3 turmas)
 # aviso de circuito espalhado (medido nas linhas da rota; scripts circuitos_espalhados.py)
 ESPALHADO = {"pedaco_m": 250.0, "andado_m": 400.0, "afastado_m": 60.0, "afastados": 3,
              "espalhados": 3, "espalhados_m": 800.0, "ruim_m": 150.0}
@@ -106,8 +107,9 @@ PARAMETROS = [
        "Como calcular o 'TAMANHO MÉDIO GERAL' do mapa: por_dia = média dos circuitos pesada "
        "pelos dias de varrição (Σ km × dias ÷ Σ dias); simples = média dos circuitos.",
        opcoes=("por_dia", "simples")),
-    _p("turmas_domingo", "Turmas do domingo", TURMAS_DOMINGO, "inteiro", "edital", "turmas",
-       "Domingo em rodízio: cada equipe varre 1 domingo a cada N semanas.", minimo=1),
+    _p("turmas_domingo", "Ciclos do domingo", TURMAS_DOMINGO, "inteiro", "edital", "ciclos",
+       "Domingo em rodízio em N ciclos: o Ciclo 1 varre o domingo da 1ª semana, o Ciclo 2 o da "
+       "2ª, e assim por diante; cada equipe varre 1 domingo a cada N semanas.", minimo=1),
     _p("max_avulsos_a3", "A3 avulsos por RA e turno (máximo)", MAX_AVULSOS["A3"], "inteiro",
        "metodo", "circuitos", "Para o plano fechar também em 6x1 com os mesmos dias.", minimo=0),
     _p("max_avulsos_a2", "A2 avulsos por RA e turno (máximo)", MAX_AVULSOS["A2"], "inteiro",
@@ -370,7 +372,8 @@ def regras(par=None):
            "o outro, tirando só as vias marcadas como só de dia. A divisão em circuitos pode ser "
            "diferente em cada turno; a sobreposição dia x noite é registrada à parte.",
            "validacao", "5"),
-        _r(f"Varrição manual: domingo em rodízio (cada equipe varre 1 domingo a cada "
+        _r(f"Varrição manual: domingo em rodízio em {T('turmas_domingo')} ciclos (o Ciclo 1 varre "
+           f"o domingo da 1ª semana, o Ciclo 2 o da 2ª, e volta; cada equipe varre 1 domingo a cada "
            f"{T('turmas_domingo')}), só com equipes da RA do domingo (sem RAs vizinhas, nem para "
            f"circuito de domingo na RA vizinha); folguistas do domingo = pessoas do domingo ÷ {d}, "
            "arredondado para cima; faixas varridas em domingos alternados contam metade do km do "
@@ -458,6 +461,18 @@ def folguistas_domingo(pessoas_domingo, dias_trabalho=DIAS_POR_DUPLA):
 def km_mes_domingo(km, alterna=False, semanas=SEMANAS_MES):
     """Domingo: todo domingo = km × 4,33; faixa em domingos alternados = metade."""
     return km * semanas / (2.0 if alterna else 1.0)
+
+
+def ciclo_do_domingo(domingo, ciclos=TURMAS_DOMINGO):
+    """Ciclo (1, 2, ...) que varre o n-ésimo domingo (1 = o primeiro): Ciclo 1 no domingo da
+    1ª semana, Ciclo 2 no da 2ª, e volta para o 1."""
+    return (domingo - 1) % ciclos + 1
+
+
+def faixa_do_domingo(domingo):
+    """Faixa varrida em domingos alternados: 1 nos domingos ímpares, 2 nos pares. Com nº par
+    de ciclos, cada ciclo faz sempre a mesma faixa (2 ciclos: Ciclo 1 = faixa 1, Ciclo 2 = 2)."""
+    return 1 if domingo % 2 else 2
 
 
 def unidade_km(valores):
