@@ -123,6 +123,8 @@ def dados(p, entregavel, servicos, lote, docs, emp, veiculos=None, nome_empresa=
         "equipes": [e for e in p.get("equipes") or [] if e.get("servico") in sv],
         "turnos": [t for t in p.get("turnos") or [] if t.get("servico") in sv],
         "regras": p.get("regras") or [],
+        "parametros_do_edital": [x for x in p.get("parametros") or []
+                                 if not x.get("servico") or x.get("servico") in sv],
         "insumos": [{k: i.get(k) for k in ("nome", "descricao", "fornecido_pelo_contratante")}
                     for i in p.get("insumos") or []],
         "pendencias": p.get("pendencias") or [],

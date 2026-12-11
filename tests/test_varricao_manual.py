@@ -272,7 +272,10 @@ def _feat(lyr, wkt, **attrs):
     lyr.CreateFeature(f)
 
 
-def test_conferencia(tmp):
+def montar_gdb(tmp):
+    """VA01.gdb de teste com 2 circuitos (também usado em test_parametros_varricao.py):
+    130001 (A3 seg-qua-sex, 7.000 m de sarjeta, rua a 430 m do resto) e 130002 (A3
+    ter-qui-sáb, 300 m, ponto de fim a 0,5 m da borda)."""
     import slu
     r = slu.slu_criar_gdb("P5", 1, tmp, carregar=False)
     gdb = r["gdb"]
@@ -319,6 +322,12 @@ def test_conferencia(tmp):
             f.SetField("extensao_sarjeta", 7000.0)
             q.SetFeature(f)
     ds = None
+    return gdb
+
+
+def test_conferencia(tmp):
+    import slu
+    gdb = montar_gdb(tmp)
     xlsx = os.path.join(tmp, "conferencia.xlsx")
     com = slu.slu_validar_gdb(gdb, relatorio_xlsx=xlsx)
     sem = slu.slu_validar_gdb(gdb, regras_varricao=False)

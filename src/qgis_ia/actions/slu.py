@@ -300,14 +300,16 @@ def _camada_quantificacao(gdb):
 
 def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                     relatorio_xlsx=None, carregar_erros=False, roteiro_2026=True,
-                    regras_varricao=True):
+                    regras_varricao=True, parametros=None):
     """Confere o .gdb contra o Roteiro de elaboração dos planos (antigo Anexo G): esquema,
     CRS, atributos (códigos, nomes, frequência, ciclo/semana, domínios) e regras
     topológicas. roteiro_2026: regras do Roteiro do Pregão 90005/2026 (sem circuito
     misto). regras_varricao: na Varrição Manual (P5), também as regras do método 5x2
     (varricao_manual.py; teto, fechamento das equipes, circuito espalhado, ponto perto da
-    borda), como avisos, e o resumo em 'varricao_5x2'. Devolve um resumo e os primeiros
-    problemas; o relatório completo vai para 'relatorio_xlsx'."""
+    borda), como avisos, e o resumo em 'varricao_5x2'. parametros: os valores do edital
+    para essas regras ({nome: valor}, ver varricao_manual.PARAMETROS; o que faltar fica com
+    o padrão do método). Devolve um resumo e os primeiros problemas; o relatório completo
+    vai para 'relatorio_xlsx'."""
     servico, lote = _servico_lote_de_gdb(gdb_path, servico, lote)
     grupo = E.SERVICOS[servico]["grupo"]
     lote_cod = E.lote_codigo(servico, lote)
@@ -616,7 +618,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     resumo_5x2 = None
     if servico == "P5" and regras_varricao and poligonos:
         resumo_5x2 = _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ,
-                                             linhas_por_circ)
+                                             linhas_por_circ, parametros)
 
     gdb = None
     erros = [i for i in rel.itens if i["nivel"] == "erro"]
@@ -646,21 +648,27 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     return out
 
 
-def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_circ):
+def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_circ,
+                            parametros=None):
     """Regras do método da varrição manual em 5x2 (varricao_manual.py e
-    docs/regras-varricao-manual.md). Tudo como aviso: são regras da contratada, não do Roteiro
-    do órgão. O circuito espalhado é medido nas linhas da rota. Devolve o resumo do
-    fechamento das equipes."""
+    docs/regras-varricao-manual.md), com os valores do edital (parametros; o que faltar fica
+    com o padrão do método). Tudo como aviso: são regras da contratada, não do Roteiro do
+    órgão. O circuito espalhado é medido nas linhas da rota. Devolve o resumo do fechamento
+    das equipes."""
     pol = "lm_area_circuito_planejado"
+    problemas = []
+    par = VM.parametros(parametros, problemas)
+    for m in problemas + VM.conferir_parametros(par):
+        rel.aviso("parametros", m)
     fator = VM.unidade_km(km_q.values())
     circs = [{"codigo": cod, "ra": p.get("ra"), "turno": p.get("turno"),
               "dias": p.get("dias") or (), "km": km_q.get(cod, 0.0) * fator}
              for cod, p in poligonos.items()]
-    r = VM.fechar(circs, grupos_folga=VM.GRUPOS_FOLGA_DF)
+    r = VM.fechar(circs, grupos_folga=VM.GRUPOS_FOLGA_DF, par=par)
     for a in r["acima"]:
         p = poligonos[a["codigo"]]
         rel.aviso("teto_varredor", f"Circuito {a['codigo']} com {a['km_varredor']:.2f} km de "
-                  f"sarjeta por varredor (teto {VM.TETO_KM_VARREDOR:.2f})", pol, fid=p["fid"],
+                  f"sarjeta por varredor (teto {r['teto']:.2f})", pol, fid=p["fid"],
                   codigo=a["codigo"], geom=p["geom"])
     for c in r["fora"]:
         p = poligonos[c["codigo"]]
@@ -670,12 +678,14 @@ def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_ci
     for m in r["avisos"]:
         if "acima do teto" not in m:          # o teto já saiu circuito por circuito
             rel.aviso("fechamento_5x2", m, pol)
+    lim = VM.limites_espalhado(par)
     for cod, linhas in linhas_por_circ.items():
         p = poligonos.get(cod)
         if p is None:
             continue
         try:
-            e = VM.espalhado([x for g in linhas for x in VM.partes(g)])
+            e = VM.espalhado([x for g in linhas for x in VM.partes(g)],
+                             encosta=par["encosta_m"], lim=lim)
         except Exception:   # geometria que o OGR não mede não impede a conferência
             continue
         if e["motivos"]:
@@ -688,14 +698,17 @@ def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_ci
         for fid, g in pts:
             if p["geom"].Contains(g):
                 d = VM.distancia_borda(g, p["geom"])
-                if d < VM.PONTO_BORDA_M:
-                    rel.aviso("ponto_borda", f"Ponto a {d:.2f} m da borda do polígono "
-                              f"(mínimo {VM.PONTO_BORDA_M:.0f} m)", "st_circuito_inicio_fim",
-                              fid=fid, codigo=cod, geom=g)
+                if d < par["ponto_borda_m"]:
+                    rel.aviso("ponto_borda", f"Ponto a {d:.2f} m da borda do polígono (mínimo "
+                              f"{VM.texto_valor('ponto_borda_m', par['ponto_borda_m'])} m)",
+                              "st_circuito_inicio_fim", fid=fid, codigo=cod, geom=g)
     return {"circuitos": r["n"], "media_km_varredor": r["media"],
-            "meta_km_varredor": VM.MEDIA_ALVO_KM_VARREDOR, "teto_km_varredor": VM.TETO_KM_VARREDOR,
-            "acima_do_teto": len(r["acima"]), "tamanho_medio": VM.tamanho_medio_texto(r["media_exata"]),
-            "turnos": r["turnos"], "por_ra": r["linhas"], "so_domingo": len(r["domingo"])}
+            "meta_km_varredor": par["media_alvo_km_varredor"], "teto_km_varredor": r["teto"],
+            "acima_do_teto": len(r["acima"]),
+            "tamanho_medio": VM.tamanho_medio_texto(km=r["tamanho_medio"]),
+            "tamanho_medio_regra": par["tamanho_medio"],
+            "turnos": r["turnos"], "por_ra": r["linhas"], "so_domingo": len(r["domingo"]),
+            "parametros": par, "parametros_ajustados": VM.ajustados(par)}
 
 
 def _checa_lote(rel, valor, esperado, ctx):
@@ -949,6 +962,22 @@ def _aba_fechamento_5x2(wb, v, Font):
         ws.append([x["ra"], x["turno"], x["grupo"], x["circuitos"], x["D1"], x["A3"], x["A2"],
                    x["A1"], x["equipes_6dias"], x["duplas_5dias"], x["avulsos_a3"],
                    x["avulsos_a2"], x["avulsos_a1"], x["media"], x["maior"]])
+    par = v.get("parametros")
+    if par:
+        ws.append([])
+        ws.append(["Parâmetros usados (valores do edital; o que o edital não diz fica com o "
+                   "padrão do método)"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True)
+        cab = ["Parâmetro", "Valor", "Unidade", "Origem", "Nome"]
+        ws.append(cab)
+        for c in ws[ws.max_row]:
+            c.font = Font(bold=True)
+        aj = v.get("parametros_ajustados") or {}
+        for p in VM.PARAMETROS:
+            if p["nome"] in par:
+                ws.append([p["rotulo"], VM.texto_valor(p["nome"], par[p["nome"]]),
+                           p["unidade"], "edital" if p["nome"] in aj else "padrão do método",
+                           p["nome"]])
     ws.column_dimensions["A"].width = 44
     for col in "BCDEFGHIJKLMNO":
         ws.column_dimensions[col].width = 14

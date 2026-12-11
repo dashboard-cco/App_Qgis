@@ -312,7 +312,16 @@ TOOLS = {
                                                   "(padrão true; mais lento)"},
               "relatorio_xlsx": _s("Caminho do relatório .xlsx (opcional)"),
               "carregar_erros": {"type": "boolean",
-                                 "description": "Adiciona camada de pontos com os problemas"}},
+                                 "description": "Adiciona camada de pontos com os problemas"},
+              "parametros": {"type": "object", "description":
+                             "Varrição manual (P5): valores do edital para as regras do método "
+                             "({nome: valor}); o que faltar fica com o padrão. Nomes: "
+                             "teto_km_varredor, teto_preferido_km_varredor, "
+                             "media_alvo_km_varredor, varredores_por_equipe, "
+                             "dias_trabalho_semana, semanas_mes, tamanho_medio (por_dia ou "
+                             "simples), turmas_domingo, max_avulsos_a3/a2/a1, encosta_m, "
+                             "ponto_borda_m, espalhado_pedaco_m e os outros de "
+                             "varricao_manual.PARAMETROS"}},
              ["gdb_path"])),
     "slu_preencher_atributos": (
         "Preenche no .gdb os campos que o Anexo G define por regra: lote, frequência e Nome do "

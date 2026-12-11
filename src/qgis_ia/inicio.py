@@ -11,12 +11,12 @@ import os
 from qgis.core import QgsSettings
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QFont
-from qgis.PyQt.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog,
-                                 QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-                                 QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                                 QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
-                                 QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                                 QWidget)
+from qgis.PyQt.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                                 QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+                                 QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                                 QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+                                 QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTreeWidget,
+                                 QTreeWidgetItem, QVBoxLayout, QWidget)
 
 try:
     from . import criar_todos as CT
@@ -24,12 +24,14 @@ try:
     from .planos.barra import BarraLeitura
     from . import edital_slu as E
     from . import projetos as P
+    from . import varricao_manual as VM
 except ImportError:  # testes: pasta do plugin no sys.path
     import criar_todos as CT
     import pastas as PA
     from planos.barra import BarraLeitura
     import edital_slu as E
     import projetos as P
+    import varricao_manual as VM
 
 CFG_RECENTES = "qgis_ia/projetos_recentes"
 CFG_ULTIMA = "qgis_ia/projetos_ultima_pasta"
@@ -332,6 +334,7 @@ class JanelaInicio(QDialog):
         self.ck_validar = QCheckBox("Conferir o plano com as regras do edital ao criar")
         self.ck_validar.setChecked(True)
         fl.addRow("", self.ck_validar)
+        fl.addRow(self._quadro_parametros())
 
         lin = QHBoxLayout()
         self.cb_secao = QComboBox()
@@ -386,6 +389,72 @@ class JanelaInicio(QDialog):
         self._pasta_plano = ""
         return w
 
+    def _quadro_parametros(self):
+        """Valores do edital da varrição manual (grupo 'edital' de varricao_manual.PARAMETROS):
+        cada edital pede valores diferentes."""
+        self.gb_param = QGroupBox("Valores do edital (varrição manual)")
+        pl = QFormLayout(self.gb_param)
+        self.wd_param = {}
+        for p in VM.PARAMETROS:
+            if p["grupo"] != "edital":
+                continue
+            if p["tipo"] == "opcao":
+                w = QComboBox()
+                for op in p["opcoes"]:
+                    w.addItem(VM.OPCOES_TAMANHO_MEDIO.get(op, op), op)
+            elif p["tipo"] == "inteiro":
+                w = QSpinBox()
+                w.setRange(p["minimo"] or 0, p["maximo"] or 99)
+            else:
+                w = QDoubleSpinBox()
+                w.setDecimals(2)
+                w.setRange(0.01, 999.0)
+                w.setSingleStep(0.05)
+            if p["unidade"] and p["tipo"] != "opcao":
+                w.setSuffix(" " + p["unidade"])
+            w.setToolTip(p["ajuda"])
+            self.wd_param[p["nome"]] = w
+            pl.addRow(p["rotulo"] + ":", w)
+        lin = QHBoxLayout()
+        b = self.bt_param_sugeridos = QPushButton("Valores sugeridos")
+        b.setToolTip("Volta aos valores do perfil do contrato (seção parâmetros) e, no que o "
+                     "edital não diz, ao padrão do método")
+        b.clicked.connect(lambda: self._mostrar_parametros(getattr(self, "_param_base", {})))
+        lin.addWidget(b)
+        b = self.bt_param_padrao = QPushButton("Padrão do método")
+        b.setToolTip("Valores do método da varrição manual (lote de referência)")
+        b.clicked.connect(lambda: self._mostrar_parametros(VM.padroes("edital")))
+        lin.addWidget(b)
+        lin.addStretch()
+        pl.addRow("", lin)
+        lb = QLabel("<small>Cada edital pede valores diferentes: o que o edital não diz fica "
+                    "com o padrão do método. Valem na conferência do plano. Os limites do "
+                    "método (distâncias, circuitos avulsos) ficam no perfil do contrato (seção "
+                    "parâmetros).</small>")
+        lb.setWordWrap(True)
+        pl.addRow("", lb)
+        self.gb_param.setVisible(False)
+        return self.gb_param
+
+    def _mostrar_parametros(self, valores):
+        par = VM.parametros(valores)
+        for nome, w in self.wd_param.items():
+            if isinstance(w, QComboBox):
+                w.setCurrentIndex(max(w.findData(par[nome]), 0))
+            else:
+                w.setValue(par[nome])
+
+    def _parametros_formulario(self):
+        out = dict(getattr(self, "_param_det", None) or {})   # os do método vindos do perfil
+        for nome, w in self.wd_param.items():
+            if isinstance(w, QComboBox):
+                out[nome] = w.currentData()
+            elif isinstance(w, QDoubleSpinBox):
+                out[nome] = round(w.value(), 2)
+            else:
+                out[nome] = int(w.value())
+        return out
+
     # ---------------------------------------------------------------- leitura
     def _ler(self, pasta, salvo=None, manter=False):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -395,12 +464,22 @@ class JanelaInicio(QDialog):
             QApplication.restoreOverrideCursor()
         self._mostrar_arquivos()
         sug = P.detalhes_sugeridos(self.leitura, self.servico)
+        # valores do edital: o que o usuário mudou fica; o resto segue o perfil de agora
+        base_antiga = getattr(self, "_param_base", None)
         if manter and self.det:
             det = self._ler_formulario()
+            if "parametros" in sug:
+                det["parametros"] = P.juntar_parametros(sug["parametros"],
+                                                        det.get("parametros"), base_antiga)
         elif salvo:
             det = dict(sug, **salvo)
+            if "parametros" in sug:
+                det["parametros"] = P.juntar_parametros(sug["parametros"],
+                                                        salvo.get("parametros"),
+                                                        salvo.get("parametros_base"))
         else:
             det = sug
+        self._param_base = dict(sug.get("parametros") or {})
         self._preencher(det)
         self.lista_saida.clear()
         self.lb_resultado.setText("")
@@ -493,6 +572,11 @@ class JanelaInicio(QDialog):
         self.cb_plano.setCurrentIndex(max(i, 0))
         self.ed_saida.setText(det.get("pasta_saida") or "")
         self.ck_validar.setChecked(det.get("validar", True))
+        tem_param = self.servico in P.SERVICOS_COM_PARAMETROS
+        self.gb_param.setVisible(tem_param)
+        self._param_det = dict(det.get("parametros") or {}) if tem_param else {}
+        if tem_param:
+            self._mostrar_parametros(self._param_det)
         self.textos = dict(det.get("textos") or {})
         self._sugestoes = P.textos_sugeridos(self.servico, self.cb_lote.currentData(),
                                              self._turnos(), self._banco_escolhido())
@@ -578,7 +662,7 @@ class JanelaInicio(QDialog):
 
     def _ler_formulario(self):
         self._guardar_secao()
-        return {
+        d = {
             "servico": self.servico,
             "nome": self.ed_nome.text().strip(),
             "lote": self.cb_lote.currentData(),
@@ -589,6 +673,11 @@ class JanelaInicio(QDialog):
             "validar": self.ck_validar.isChecked(),
             "textos": dict(self.textos),
         }
+        if self.servico in P.SERVICOS_COM_PARAMETROS:
+            d["parametros"] = self._parametros_formulario()
+            # a sugestão de agora: ao reabrir, só o que o usuário mudou ganha do perfil
+            d["parametros_base"] = dict(getattr(self, "_param_base", None) or {})
+        return d
 
     def _conferir(self, *_):
         if getattr(self, "_carregando", False):
@@ -646,6 +735,11 @@ class JanelaInicio(QDialog):
             linhas.append(f"<span style='color:{cor}'>Conferência: {v['circuitos']} circuitos, "
                           f"{v['erros']} erros, {v['avisos']} avisos</span> (detalhes na "
                           "planilha de conferência).")
+            aj = v.get("parametros_ajustados") or {}
+            if aj:
+                linhas.append("Valores do edital na conferência: " + "; ".join(
+                    f"{VM.PARAMETRO[k]['rotulo']} {VM.texto_valor(k, x)}"
+                    for k, x in aj.items() if k in VM.PARAMETRO) + ".")
         pend = r.get("secoes_docx_a_preencher") or []
         if pend:
             linhas.append(f"Texto: {len(pend)} seção(ões) ficaram para completar no .docx: "

@@ -18,13 +18,17 @@ from osgeo import gdal, ogr
 try:
     from . import edital_slu as E
     from . import pastas as PA
+    from . import varricao_manual as VM
     from .actions import slu
 except ImportError:  # testes: pastas do plugin e de actions no sys.path
     import edital_slu as E
     import pastas as PA
+    import varricao_manual as VM
     import slu
 
 ARQ_PROJETO = "qgis_ia_projeto.json"
+# serviços com valores do edital ajustáveis nos detalhes (varricao_manual.PARAMETROS)
+SERVICOS_COM_PARAMETROS = ("P5",)
 
 # código do serviço no edital → nome, ícone e descrição do cartão
 TIPOS = [
@@ -219,7 +223,59 @@ def detalhes_sugeridos(leitura, servico):
         "textos": {},
     }
     d["textos"] = textos_sugeridos(servico, d["lote"], d["turnos"], b)
+    if servico in SERVICOS_COM_PARAMETROS:
+        d["parametros"] = parametros_sugeridos(leitura.get("pasta"), servico)
     return d
+
+
+# ====================================================================== valores do edital
+def perfil_do_contrato(pasta):
+    """O perfil do contrato (contrato.json) da pasta, só para ler: não move o arquivo do
+    lugar antigo (raiz da pasta). None se não houver."""
+    if not pasta:
+        return None
+    for c in (os.path.join(PA.contrato(pasta), "contrato.json"),
+              os.path.join(pasta, "contrato.json")):
+        if os.path.isfile(c):
+            try:
+                with open(c, encoding="utf-8") as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def parametros_do_perfil(perfil, servico):
+    """Ajustes do edital (seção 'parametros' do perfil) para o serviço; {} se o serviço não
+    tem valores ajustáveis."""
+    if servico not in SERVICOS_COM_PARAMETROS:
+        return {}
+    return VM.parametros_do_perfil(perfil, servico)
+
+
+def parametros_sugeridos(pasta, servico):
+    """Valores do edital sugeridos nos detalhes: os do grupo 'edital' (padrão do método ou o
+    que o perfil do contrato traz) e os do grupo 'metodo' que o perfil ajusta. Valor do perfil
+    que não vale fica com o padrão."""
+    if servico not in SERVICOS_COM_PARAMETROS:
+        return {}
+    aj = parametros_do_perfil(perfil_do_contrato(pasta), servico)
+    par = VM.parametros(aj)
+    out = {k: par[k] for k in VM.padroes("edital")}
+    out.update({k: par[k] for k in aj if k in par})
+    return out
+
+
+def juntar_parametros(sugeridos, salvos, base=None):
+    """Valores do edital ao reabrir o projeto. O que o usuário mudou na janela (salvo diferente
+    da sugestão de quando salvou, 'base') fica; o resto segue a sugestão de agora (o perfil do
+    contrato pode ter sido lido depois). Sem base (projeto antigo), vale o salvo."""
+    out = dict(sugeridos or {})
+    base = base if isinstance(base, dict) else {}
+    for k, v in (salvos or {}).items():
+        if k not in base or base[k] != v:
+            out[k] = v
+    return out
 
 
 def textos_sugeridos(servico, lote, turnos, banco=None):
@@ -265,6 +321,8 @@ def faltando(det):
     pe = det.get("plano_existente")
     if pe and not os.path.exists(pe):
         f.append("plano existente (arquivo não encontrado)")
+    # valor do edital que não vale não impede o plano: fica o padrão do método e a
+    # conferência avisa (regra 'parametros')
     return f
 
 
@@ -348,9 +406,13 @@ def criar_plano(det, carregar=True, limite_df=None):
     if det.get("validar", True) and gdb:
         rel = os.path.join(r["pasta"], f"{E.lote_codigo(servico, lote)}_conferencia.xlsx")
         try:
-            v = slu.slu_validar_gdb(gdb, servico, lote, relatorio_xlsx=rel)
+            v = slu.slu_validar_gdb(gdb, servico, lote, relatorio_xlsx=rel,
+                                    parametros=det.get("parametros") or None)
             r["validacao"] = {"erros": v["erros"], "avisos": v["avisos"],
                               "circuitos": v["circuitos"], "relatorio": rel}
+            if v.get("varricao_5x2"):
+                r["validacao"]["parametros_ajustados"] = \
+                    v["varricao_5x2"].get("parametros_ajustados") or {}
             r["arquivos"]["xlsx_conferencia"] = rel
         except Exception as e:  # a conferência não impede o plano
             r["validacao"] = {"falhou": str(e)}

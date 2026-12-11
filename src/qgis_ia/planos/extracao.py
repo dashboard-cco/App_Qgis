@@ -37,6 +37,10 @@ Em "palavras_chave" ponha termos curtos, sem acento e em minúsculas, que costum
 nomes de camadas ou arquivos desse insumo.
 - "entregaveis": arquivos/documentos que compõem o plano (formato, prazo, para quais serviços).
 - "regras": exigências de formato, validação e dimensionamento que o plano precisa cumprir.
+- "parametros": só os valores que o edital pede para o método da varrição manual (teto e média \
+de km de sarjeta por varredor por dia, varredores por equipe, dias de trabalho por semana, \
+semanas por mês, como calcular o tamanho médio do mapa), com o valor como no edital; o que o \
+edital não diz fica de fora (vale o padrão do método).
 - Escreva em português do Brasil, de forma curta."""
 
 PEDIDO = ("Leia os documentos acima e monte o perfil do contrato com o que é preciso para "

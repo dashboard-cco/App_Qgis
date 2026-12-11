@@ -36,7 +36,10 @@ termo de referência, use planos_buscar (ex.: "plano de servi", "plano de trabal
 5. Grave cada seção com planos_salvar_secao assim que tiver os dados: contrato, documentos, lotes, \
 servicos, camadas, entregaveis, insumos, regras, recursos (frota e mão de obra por serviço, lote e \
 turno), equipes (equipe padrão de cada veículo), turnos (horário de cada turno e jornada por \
-serviço; horário que vale só para um equipamento vai com o código dele), pendencias. \
+serviço; horário que vale só para um equipamento vai com o código dele), parametros (só os valores \
+que o edital pede para o método da varrição manual: teto e média de km por varredor por dia, \
+varredores por equipe, dias de trabalho por semana, semanas por mês, como calcular o tamanho \
+médio do mapa; o que o edital não diz fica de fora), pendencias. \
 No contrato, informe municipio e uf. Em cada entregável, diga o padrão do nome do arquivo \
 (nome_arquivo, ex.: '{sigla}{lote}.gdb'), as seções exigidas no texto (secoes) e como o edital \
 pede que seja feito (como_fazer: formato, fonte, escala, conteúdo). Faça um entregável por arquivo \
@@ -141,9 +144,9 @@ class Andamento:
     """Porcentagem da leitura do edital a partir dos passos do Claude.
 
     Até 45 %: leitura dos documentos (cresce com as páginas lidas e as buscas, sem chegar
-    ao fim antes de gravar). De 45 % a 98 %: seções do perfil gravadas (12 no total)."""
+    ao fim antes de gravar). De 45 % a 98 %: seções do perfil gravadas (13 no total)."""
 
-    TOTAL_SECOES = 12
+    TOTAL_SECOES = 13
 
     def __init__(self, paginas_total=0):
         self.paginas_total = max(1, int(paginas_total or 0))

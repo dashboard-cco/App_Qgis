@@ -3,14 +3,22 @@
 
 É um dicionário JSON (salvo em contrato.json na pasta do contrato) com:
     contrato, documentos, lotes, servicos, camadas, entregaveis, insumos, regras, recursos,
-    equipes, turnos, pendencias
+    equipes, turnos, parametros, pendencias
 
 Cada item traz "fonte" = {"documento": nome, "paginas": "12-13"} para conferência.
+"parametros" guarda os valores que o edital pede para o método (teto de km por varredor,
+média, varredores por equipe...; nomes em varricao_manual.PARAMETROS): cada edital pede um
+valor diferente, e o que o edital não diz fica com o padrão do método.
 Sem QGIS: pode ser testado sozinho.
 """
 import copy
 import json
 import os
+
+try:
+    from .. import varricao_manual as _VM
+except ImportError:
+    import varricao_manual as _VM
 
 VERSAO_PERFIL = 1
 
@@ -163,11 +171,26 @@ ESQUEMA = _obj({
         "observacao": _S,
         "fonte": _FONTE,
     }), "horário de cada turno por serviço e jornada (quadros de turnos e horários)"),
+    "parametros": _lista(_obj({
+        "servico": {"type": "string",
+                    "description": "código do serviço a que o valor se aplica, ex.: 'P5'; vazio = todos"},
+        "nome": {"type": "string", "enum": list(_VM.NOMES_PARAMETROS),
+                 "description": "teto_km_varredor = km de sarjeta por varredor por dia (máximo); "
+                                "teto_preferido_km_varredor; media_alvo_km_varredor = média geral "
+                                "pedida; varredores_por_equipe; dias_trabalho_semana (5 = 5x2, "
+                                "6 = 6x1); semanas_mes (ex.: 4,33); tamanho_medio = como calcular "
+                                "o tamanho médio do mapa (por_dia ou simples); turmas_domingo; "
+                                "os demais são limites do método (avulsos, distâncias em metros)"},
+        "valor": {"type": "string",
+                  "description": "valor como no edital, ex.: '3,30', '2', 'por_dia'"},
+        "fonte": _FONTE,
+    }), "valores que o edital exige para o método da varrição manual (teto e média de km por "
+        "varredor, varredores por equipe, escala, semanas por mês...); só os que o edital diz"),
     "pendencias":_lista(_S, "dúvidas, contradições ou informações que faltam nos documentos"),
 })
 
 LISTAS = ("documentos", "lotes", "servicos", "camadas", "entregaveis", "insumos", "regras",
-          "recursos", "equipes", "turnos", "pendencias")
+          "recursos", "equipes", "turnos", "parametros", "pendencias")
 
 
 # ------------------------------------------------------------------ validação
@@ -418,12 +441,9 @@ def perfil_slu_df():
         {"descricao": "Textos em Word, Arial 12 no corpo e 14 nos títulos.", "tipo": "formato",
          "fonte": {"documento": edital, "paginas": ""}},
     ]
-    # método da varrição manual em 5x2 (Reformulação do P5, dez/2026): regras da contratada
-    try:
-        from .. import varricao_manual as VM
-    except ImportError:
-        import varricao_manual as VM
-    p["regras"] += [dict(r, fonte=dict(r["fonte"])) for r in VM.REGRAS]
+    # método da varrição manual em 5x2 (Reformulação do P5, dez/2026): regras da contratada,
+    # com os valores padrão do método ("parametros" fica vazio: o edital não pede outros)
+    p["regras"] += [dict(r, fonte=dict(r["fonte"])) for r in _VM.REGRAS]
     p["recursos"], p["equipes"] = _recursos_slu(E, edital)
     p["turnos"] = _turnos_slu(edital)
     p["_meta"]["origem"] = "perfil pronto SLU-DF (edital_slu.py)"

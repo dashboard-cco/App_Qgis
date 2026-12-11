@@ -3,8 +3,11 @@
 
 O texto completo, com o porquê de cada regra, está em docs/regras-varricao-manual.md.
 Aqui ficam:
-  - os parâmetros (teto, média, distâncias da divisão em circuitos, pontos de apoio);
-  - REGRAS: as regras no formato do perfil (planos/perfil.py), para a redação e a conferência;
+  - os parâmetros (teto, média, distâncias da divisão em circuitos, pontos de apoio). Cada
+    edital pede valores diferentes: PARAMETROS traz o padrão do método e parametros() junta os
+    valores do edital (perfil do contrato, detalhes do projeto ou quem chama a conferência);
+  - regras(par) / REGRAS: as regras no formato do perfil (planos/perfil.py), com os valores,
+    para a redação e a conferência;
   - as contas que dá para conferir num plano pronto (actions/slu.py → slu_validar_gdb):
       teto de km por varredor e média geral;
       fechamento das equipes por RA e turno (D1, pares de A3, trios de A2, A1 em seis ou
@@ -12,7 +15,8 @@ Aqui ficam:
       duplas na 5x2 e na 6x1 com os mesmos dias; km por mês;
       circuito espalhado (pedaços longe do corpo);
   - pontos de apoio ligados aos circuitos novos (para os mapas A4 por circuito);
-  - versões das listas de duplas (nomes) e o texto do tamanho médio do mapa.
+  - versões das listas de duplas (nomes), o turno da lista contra a planilha de distribuição e
+    o tamanho médio do mapa.
 Só a biblioteca padrão; as funções de geometria aceitam geometrias OGR ou shapely, e a de
 arquivos usa osgeo.ogr (importado só nela)."""
 import math
@@ -69,67 +73,314 @@ GRUPOS_FOLGA_DF = {
 _DOC = "docs/regras-varricao-manual.md (App_Qgis)"
 
 
+# ------------------------------------------------------------------ parâmetros por edital
+# Cada edital pede valores diferentes. Os padrões são os do método da Reformulação (lote de
+# referência) e valem quando o edital não diz outro.
+#   grupo "edital": aparecem nos detalhes do projeto (janela inicial) para o usuário ajustar;
+#   grupo "metodo": limites e distâncias do método; dá para ajustar pelo perfil do contrato
+#                   (seção "parametros") ou pelo qgis_ia_projeto.json.
+def _p(nome, rotulo, valor, tipo, grupo, unidade="", ajuda="", opcoes=None, minimo=None,
+       casas=2, maximo=None):
+    return {"nome": nome, "rotulo": rotulo, "valor": valor, "tipo": tipo, "grupo": grupo,
+            "unidade": unidade, "ajuda": ajuda, "opcoes": opcoes, "minimo": minimo,
+            "maximo": maximo, "casas": casas}
+
+
+PARAMETROS = [
+    _p("varredores_por_equipe", "Varredores por equipe", VARREDORES_POR_EQUIPE, "inteiro",
+       "edital", "pessoas", "Quantas pessoas varrem juntas um circuito (2 = dupla).", minimo=1),
+    _p("dias_trabalho_semana", "Dias de trabalho por semana", DIAS_POR_DUPLA, "inteiro",
+       "edital", "dias", "Escala de cada pessoa: 5 = 5x2 (folga no domingo e em mais um dia, "
+       "coberta por folguista); 6 = 6x1 (folga só no domingo).", minimo=4, maximo=6),
+    _p("semanas_mes", "Semanas por mês", SEMANAS_MES, "decimal", "edital", "semanas",
+       "km por mês = km de sarjeta × dias por semana × semanas por mês."),
+    _p("teto_km_varredor", "Teto de sarjeta por varredor", TETO_KM_VARREDOR, "decimal",
+       "edital", "km por dia", "Nenhum circuito passa deste km de sarjeta por varredor por dia."),
+    _p("teto_preferido_km_varredor", "Teto preferível por varredor", TETO_PREFERIDO_KM_VARREDOR,
+       "decimal", "edital", "km por dia",
+       "Até onde é preferível ficar; acima dele, só quando não houver outro jeito."),
+    _p("media_alvo_km_varredor", "Média-alvo por varredor", MEDIA_ALVO_KM_VARREDOR, "decimal",
+       "edital", "km por dia", "Meta da média GERAL do plano (sarjeta da semana ÷ "
+       "varredores-dia). Não é cobrada por RA."),
+    _p("tamanho_medio", "Tamanho médio do mapa", "por_dia", "opcao", "edital", "",
+       "Como calcular o 'TAMANHO MÉDIO GERAL' do mapa: por_dia = média dos circuitos pesada "
+       "pelos dias de varrição (Σ km × dias ÷ Σ dias); simples = média dos circuitos.",
+       opcoes=("por_dia", "simples")),
+    _p("turmas_domingo", "Turmas do domingo", TURMAS_DOMINGO, "inteiro", "edital", "turmas",
+       "Domingo em rodízio: cada equipe varre 1 domingo a cada N semanas.", minimo=1),
+    _p("max_avulsos_a3", "A3 avulsos por RA e turno (máximo)", MAX_AVULSOS["A3"], "inteiro",
+       "metodo", "circuitos", "Para o plano fechar também em 6x1 com os mesmos dias.", minimo=0),
+    _p("max_avulsos_a2", "A2 avulsos por RA e turno (máximo)", MAX_AVULSOS["A2"], "inteiro",
+       "metodo", "circuitos", "Para o plano fechar também em 6x1 com os mesmos dias.", minimo=0),
+    _p("max_avulsos_a1", "A1 avulsos por RA e turno (máximo)", MAX_AVULSOS["A1"], "inteiro",
+       "metodo", "circuitos", "Para o plano fechar também em 6x1 com os mesmos dias.", minimo=0),
+    _p("encosta_m", "Ruas que se encostam (mesmo bloco)", ENCOSTA_M, "decimal", "metodo", "m",
+       "Ruas a até esta distância formam o mesmo bloco (e o mesmo pedaço da rota).", casas=0),
+    _p("vizinha_m", "Rua vizinha", VIZINHA_M, "decimal", "metodo", "m",
+       "Rua vizinha: até esta distância, sem outra rua do grupo no meio.", casas=0),
+    _p("salto_bloco_m", "Pedaço separado do corpo (máximo)", SALTO_BLOCO_M, "decimal", "metodo",
+       "m", "Pedaço do circuito separado do corpo só até esta distância.", casas=0),
+    _p("isolado_max_m", "Bloco isolado ligado ao mais perto (máximo)", ISOLADO_MAX_M, "decimal",
+       "metodo", "m", "Só para ligar um bloco que já é isolado ao circuito mais perto.", casas=0),
+    _p("travessia_m", "Ruas de frente na divisa de uma travessia", TRAVESSIA_M, "decimal",
+       "metodo", "m", "Na divisa de uma travessia, só passa por ruas de frente a até esta "
+       "distância.", casas=0),
+    _p("ponto_borda_m", "Ponto de início e fim: distância da borda", PONTO_BORDA_M, "decimal",
+       "metodo", "m", "Início e fim dentro do polígono, a pelo menos esta distância da borda.",
+       casas=0),
+    _p("apoio_raio_m", "Raio do ponto de apoio", APOIO_RAIO_M, "decimal", "metodo", "m",
+       "O ponto de apoio vai para todo circuito cuja área fica a até esta distância.", casas=0),
+    _p("espalhado_pedaco_m", "Espalhado: pedaço longe do resto", ESPALHADO["pedaco_m"],
+       "decimal", "metodo", "m", "Aviso quando um pedaço da rota fica mais longe que isso do "
+       "resto.", casas=0),
+    _p("espalhado_andado_m", "Espalhado: total andado entre pedaços", ESPALHADO["andado_m"],
+       "decimal", "metodo", "m", "Aviso quando a soma dos saltos entre pedaços passa disso.",
+       casas=0),
+    _p("espalhado_afastado_m", "Espalhado: salto que conta como afastado",
+       ESPALHADO["afastado_m"], "decimal", "metodo", "m",
+       "Salto entre pedaços acima disso conta como afastado.", casas=0),
+    _p("espalhado_afastados", "Espalhado: saltos afastados (quantos)", ESPALHADO["afastados"],
+       "inteiro", "metodo", "saltos", "Aviso a partir deste número de saltos afastados.",
+       minimo=1),
+    _p("espalhado_espalhados", "Espalhado: pedaços para medir a extensão",
+       ESPALHADO["espalhados"], "inteiro", "metodo", "pedaços",
+       "A partir deste número de pedaços, confere por quantos metros eles se espalham.",
+       minimo=1),
+    _p("espalhado_espalhados_m", "Espalhado: extensão dos pedaços", ESPALHADO["espalhados_m"],
+       "decimal", "metodo", "m", "Aviso quando os pedaços se espalham por mais que isso.",
+       casas=0),
+    _p("espalhado_ruim_m", "Espalhado: anda mais que o pedaço", ESPALHADO["ruim_m"], "decimal",
+       "metodo", "m", "Aviso quando anda mais que isso, e mais que o próprio pedaço, para "
+       "chegar a um pedaço.", casas=0),
+]
+PARAMETRO = {p["nome"]: p for p in PARAMETROS}
+NOMES_PARAMETROS = [p["nome"] for p in PARAMETROS]
+OPCOES_TAMANHO_MEDIO = {"por_dia": "Média por dia de varrição (Σ km × dias ÷ Σ dias)",
+                        "simples": "Média simples dos circuitos"}
+
+
+def padroes(grupo=None):
+    """{nome: valor padrão}; grupo 'edital' ou 'metodo' filtra."""
+    return {p["nome"]: p["valor"] for p in PARAMETROS if grupo in (None, p["grupo"])}
+
+
+def converter(nome, valor):
+    """Valor de um parâmetro no tipo certo. Aceita o texto do edital: '3,30', '3,30 km',
+    '2 varredores', '5x2' (vale o primeiro número; com vírgula, o ponto é de milhar). ValueError
+    (com o motivo) se o nome não existe ou o valor não vale."""
+    p = PARAMETRO.get(nome)
+    if p is None:
+        raise ValueError(f"parâmetro desconhecido: {nome}")
+    if p["tipo"] == "opcao":
+        s = str(valor).strip().lower().replace(" ", "_").replace("-", "_")
+        if s not in p["opcoes"]:
+            raise ValueError("use " + " ou ".join(p["opcoes"]))
+        return s
+    if isinstance(valor, bool) or valor is None:
+        raise ValueError("deve ser número")
+    if isinstance(valor, str):
+        m = re.search(r"[-+]?\d[\d.,]*", valor)
+        s = m.group(0).rstrip(".,") if m else ""
+        if "," in s:                       # '3,30' ou '1.234,5'
+            s = s.replace(".", "").replace(",", ".")
+        try:
+            valor = float(s)
+        except ValueError:
+            raise ValueError("deve ser número") from None
+    v = float(valor)
+    if math.isnan(v) or math.isinf(v):
+        raise ValueError("deve ser número")
+    if p["tipo"] == "inteiro":
+        if v != int(v):
+            raise ValueError("deve ser número inteiro")
+        v = int(v)
+        if v < (p["minimo"] or 0):
+            raise ValueError(f"o mínimo é {p['minimo'] or 0}")
+        if p["maximo"] is not None and v > p["maximo"]:
+            raise ValueError(f"o máximo é {p['maximo']}")
+        return v
+    if v <= 0:
+        raise ValueError("deve ser maior que zero")
+    return v
+
+
+def conferir_parametros(par):
+    """Valores que não combinam entre si (não impedem a conta; a conferência avisa)."""
+    par = parametros(par)
+    out = []
+
+    def T(n):
+        return texto_valor(n, par[n])
+    if par["teto_preferido_km_varredor"] > par["teto_km_varredor"]:
+        out.append(f"Teto preferível ({T('teto_preferido_km_varredor')}) acima do teto "
+                   f"({T('teto_km_varredor')}) de km por varredor")
+    if par["media_alvo_km_varredor"] > par["teto_km_varredor"]:
+        out.append(f"Média-alvo ({T('media_alvo_km_varredor')}) acima do teto "
+                   f"({T('teto_km_varredor')}) de km por varredor")
+    if par["encosta_m"] > par["vizinha_m"]:
+        out.append(f"Ruas que se encostam ({T('encosta_m')} m) acima da rua vizinha "
+                   f"({T('vizinha_m')} m)")
+    return out
+
+
+def parametros(ajustes=None, avisos=None):
+    """Todos os parâmetros: os padrões do método com os ajustes do edital ({nome: valor};
+    vazio ou None = padrão). Nome desconhecido ou valor que não vale fica com o padrão e vai
+    para 'avisos' (lista), se dada."""
+    par = padroes()
+    for nome, v in (ajustes or {}).items():
+        if v is None or (isinstance(v, str) and not v.strip()):
+            continue
+        try:
+            par[nome] = converter(nome, v)
+        except ValueError as e:
+            if avisos is not None:
+                p = PARAMETRO.get(nome)
+                avisos.append(f"Parâmetro {nome}: {e}" if p is None else
+                              f"{p['rotulo']} ({nome}) = {v!r}: {e}; vale o padrão "
+                              f"{texto_valor(nome, p['valor'])}")
+    return par
+
+
+def ajustados(par):
+    """Só os parâmetros diferentes do padrão: {nome: valor}."""
+    pad = padroes()
+    return {k: v for k, v in (par or {}).items() if k in pad and v != pad[k]}
+
+
+def parametros_do_perfil(perfil, servico="P5"):
+    """Ajustes {nome: valor} da seção 'parametros' do perfil do contrato (planos/perfil.py)
+    para o serviço; item sem serviço vale para todos. Nome que não existe fica de fora."""
+    out = {}
+    for x in (perfil or {}).get("parametros") or []:
+        s = str(x.get("servico") or "").strip().upper()
+        if s and s != str(servico).upper():
+            continue
+        if x.get("nome") in PARAMETRO and str(x.get("valor") or "").strip():
+            out[x["nome"]] = x["valor"]
+    return out
+
+
+def texto_valor(nome, v):
+    """Valor para texto, no formato brasileiro: 3.3 → '3,30'; 30.0 (metros) → '30'."""
+    p = PARAMETRO[nome]
+    if p["tipo"] == "opcao":
+        return str(v)
+    if p["tipo"] == "inteiro":
+        return str(int(v))
+    v = float(v)
+    if p["casas"] == 0:
+        return str(int(v)) if v == int(v) else f"{v:.2f}".rstrip("0").replace(".", ",")
+    return f"{v:.{p['casas']}f}".replace(".", ",")
+
+
+def limites_espalhado(par=None):
+    """Limites do aviso de circuito espalhado (as chaves de ESPALHADO) pelos parâmetros."""
+    par = parametros(par)
+    return {k: par["espalhado_" + k] for k in ESPALHADO}
+
+
 def _r(descricao, tipo, secao):
     return {"descricao": descricao, "tipo": tipo,
             "fonte": {"documento": _DOC, "paginas": secao}}
 
 
-# Regras no formato do perfil (planos/perfil.py: descricao, tipo, fonte). Não escrever
-# "<número> equipes" nos textos: o dimensionamento lê esse padrão nas regras da varrição.
-REGRAS = [
-    _r("Varrição manual (5x2): a equipe é uma dupla; cada dupla trabalha 5 dias, com a folga "
-       "intercalada de segunda a sábado.", "dimensionamento", "1"),
-    _r("Varrição manual: km por mês = km de sarjeta × dias por semana × 4,33.",
-       "dimensionamento", "1"),
-    _r(f"Varrição manual: teto de {TETO_KM_VARREDOR:.2f} km de sarjeta por varredor por dia "
-       f"(preferível até {TETO_PREFERIDO_KM_VARREDOR:.2f}); a média GERAL do plano fica o mais "
-       f"perto possível da meta (sarjeta da semana ÷ varredores-dia; {MEDIA_ALVO_KM_VARREDOR:.2f} "
-       "no lote de referência). A média não é cobrada por RA.", "dimensionamento", "2"),
-    _r("Varrição manual: equipes fechadas por RA e por turno, diurno e noturno sem misturar: "
-       "D1 em qualquer número; A3 em pares (seg-qua-sex + ter-qui-sáb); A2 em trios (seg-qui, "
-       "ter-sex, qua-sáb); A1 em seis (um por dia, de segunda a sábado) ou cinco de segunda a "
-       "sexta, como dupla de 5 dias, sem folga a cobrir.", "dimensionamento", "3"),
-    _r("Varrição manual: cada equipe de 6 dias tem 1 folga por semana, coberta por um folguista "
-       "do mesmo turno, da própria RA ou de RA próxima. Folguistas do grupo = (folgas + dias de "
-       "circuito avulso) ÷ 5, arredondado para cima; cada A3 avulso pede um folguista e cabem "
-       "dois A2 avulsos num folguista.", "dimensionamento", "3"),
-    _r("Varrição manual: o plano tem de fechar também em 6x1 com os mesmos dias: no máximo "
-       "1 A3, 2 A2 e 4 A1 avulsos por RA e turno, e a A1 de sábado não passa da A1 do dia útil "
-       "mais fraco.", "validacao", "3"),
-    _r("Varrição manual: a frequência são os dias da semana do circuito, não só quantos dias. "
-       "Depois de enviado ao órgão, nenhuma escala, simulação ou quadro troca o dia de um "
-       "circuito.", "validacao", "3"),
-    _r("Varrição manual: o circuito fecha dentro da área (RA; áreas próprias quando o órgão "
-       "separa), a via inteira fica num só circuito e a sarjeta não é cortada no meio da via.",
-       "validacao", "4"),
-    _r("Varrição manual: circuito compacto — um bloco de ruas vizinhas (que se encostam até "
-       "30 m ou a até 120 m sem outra rua do grupo no meio), sem rua alternada com outro "
-       "circuito. Pedaço separado do corpo só até 250 m; os 700 m valem só para ligar um bloco "
-       "que já é isolado ao circuito mais perto, nunca para completar km.", "validacao", "4"),
-    _r("Varrição manual: barreiras — o circuito não cruza via que a dupla não atravessa com "
-       "segurança (no DF, o Eixo Rodoviário e a Estrada Parque Polícia Militar); nas divisas de "
-       "uma travessia (L2, W3, L4 Sul) só passa por ruas de frente a até 200 m. A distância em "
-       "linha reta não basta.", "validacao", "4"),
-    _r("Varrição manual: o meio-fio (sarjeta) acompanha a rua: fica no circuito da rua que ele "
-       "acompanha; a troca de circuito na sarjeta só é certa na esquina (meio da rua, fim de rua "
-       "e ponta de ilha são erro); balão de retorno num circuito só.", "validacao", "5"),
-    _r("Varrição manual: pontos de início e fim na ponta de uma linha do próprio circuito, "
-       "dentro do polígono e a pelo menos 1 m da borda.", "validacao", "5"),
-    _r("Varrição manual: polígonos sem sobreposição e sem buracos, com a linha de eixo dentro "
-       "do próprio polígono; nos cruzamentos, quem segue pelo cruzamento fica com ele (se os "
-       "dois seguem, a via mais longa).", "validacao", "5"),
-    _r("Varrição manual: pedaço do circuito do outro lado de um braço de lago não vale (não se "
-       "atravessa a água); rua com circuito de dia e de noite pode ter o eixo de um dentro do "
-       "polígono do outro.", "validacao", "5"),
-    _r("Varrição manual: domingo — folguistas do domingo = pessoas do domingo ÷ 5; faixas "
-       "varridas em domingos alternados contam metade do km do mês.", "dimensionamento", "6"),
-    _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de apoio "
-       "do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica a até "
-       "30 m, ou para o mais perto. Tamanho médio = média por varredor × 2.", "formato", "8"),
-    _r("Varrição manual: o plano novo sai de uma cópia inteira do plano original (mantém "
-       "domínios, apelidos e tabelas); só as feições que mudam são editadas, com cópia de "
-       "segurança antes de cada gravação.", "formato", "9"),
-]
+def regras(par=None):
+    """Regras no formato do perfil (planos/perfil.py: descricao, tipo, fonte), com os valores
+    dos parâmetros (padrão do método ou os do edital). Não escrever "<número> equipes" nos
+    textos: o dimensionamento lê esse padrão nas regras da varrição."""
+    par = parametros(par)
+
+    def T(nome):
+        return texto_valor(nome, par[nome])
+    v, d = par["varredores_por_equipe"], par["dias_trabalho_semana"]
+    dupla = "dupla" if v == 2 else "equipe"
+    quem = ("a equipe é de 1 varredor" if v == 1 else "a equipe é uma dupla" if v == 2 else
+            f"a equipe tem {v} varredores")
+    escala = f"{d}x{7 - d}" if d < 7 else "7 dias"
+    folga = ("com a folga intercalada de segunda a sábado" if d == 5 else
+             "com folga no domingo" if d == 6 else "")
+    if d < 6:
+        n = 6 - d
+        folguistas = (f"Varrição manual: cada equipe de 6 dias tem {n} folga{'s' if n > 1 else ''}"
+                      f" por semana, coberta{'s' if n > 1 else ''} por folguista do mesmo turno, "
+                      "da própria RA ou de RA próxima. Folguistas do grupo = (folgas + dias de "
+                      f"circuito avulso) ÷ {d}, arredondado para cima; cada A3 avulso pede um "
+                      "folguista e cabem dois A2 avulsos num folguista.")
+    else:
+        folguistas = (f"Varrição manual: na escala de {d} dias não há folga de segunda a sábado; "
+                      f"folguistas só para os circuitos avulsos: dias de circuito avulso ÷ {d}, "
+                      "arredondado para cima; cada A3 avulso pede um folguista e cabem dois A2 "
+                      "avulsos num folguista.")
+    if par["tamanho_medio"] == "simples":
+        tm = "média simples dos circuitos" + (f", por varredor, × {v}" if v > 1 else "")
+    else:
+        tm = ("média por varredor (pesada pelos dias de varrição) × " + str(v) if v > 1 else
+              "média dos circuitos pesada pelos dias de varrição")
+    return [
+        _r(f"Varrição manual ({escala}): {quem}; cada {dupla} trabalha {d} dias por semana"
+           + (f", {folga}" if folga else "") + ".", "dimensionamento", "1"),
+        _r(f"Varrição manual: km por mês = km de sarjeta × dias por semana × {T('semanas_mes')}.",
+           "dimensionamento", "1"),
+        _r(f"Varrição manual: teto de {T('teto_km_varredor')} km de sarjeta por varredor por dia "
+           f"(preferível até {T('teto_preferido_km_varredor')}); a média GERAL do plano fica o "
+           "mais perto possível da meta (sarjeta da semana ÷ varredores-dia; "
+           f"{T('media_alvo_km_varredor')} pelo edital ou pelo lote de referência). A média não "
+           "é cobrada por RA.", "dimensionamento", "2"),
+        _r("Varrição manual: equipes fechadas por RA e por turno, diurno e noturno sem misturar: "
+           "D1 em qualquer número; A3 em pares (seg-qua-sex + ter-qui-sáb); A2 em trios "
+           "(seg-qui, ter-sex, qua-sáb); A1 em seis (um por dia, de segunda a sábado)"
+           + (f" ou cinco de segunda a sexta, como {dupla} de 5 dias, sem folga a cobrir"
+              if d == 5 else "") + ".", "dimensionamento", "3"),
+        _r(folguistas, "dimensionamento", "3"),
+        _r(f"Varrição manual: o plano tem de fechar também em 6x1 com os mesmos dias: no máximo "
+           f"{T('max_avulsos_a3')} A3, {T('max_avulsos_a2')} A2 e {T('max_avulsos_a1')} A1 "
+           "avulsos por RA e turno, e a A1 de sábado não passa da A1 do dia útil mais fraco.",
+           "validacao", "3"),
+        _r("Varrição manual: a frequência são os dias da semana do circuito, não só quantos dias. "
+           "Depois de enviado ao órgão, nenhuma escala, simulação ou quadro troca o dia de um "
+           "circuito.", "validacao", "3"),
+        _r("Varrição manual: o circuito fecha dentro da área (RA; áreas próprias quando o órgão "
+           "separa), a via inteira fica num só circuito e a sarjeta não é cortada no meio da "
+           "via.", "validacao", "4"),
+        _r(f"Varrição manual: circuito compacto — um bloco de ruas vizinhas (que se encostam até "
+           f"{T('encosta_m')} m ou a até {T('vizinha_m')} m sem outra rua do grupo no meio), sem "
+           f"rua alternada com outro circuito. Pedaço separado do corpo só até "
+           f"{T('salto_bloco_m')} m; os {T('isolado_max_m')} m valem só para ligar um bloco que "
+           "já é isolado ao circuito mais perto, nunca para completar km.", "validacao", "4"),
+        _r("Varrição manual: barreiras — o circuito não cruza via que a equipe não atravessa com "
+           "segurança (no DF, o Eixo Rodoviário e a Estrada Parque Polícia Militar); nas divisas "
+           f"de uma travessia (L2, W3, L4 Sul) só passa por ruas de frente a até "
+           f"{T('travessia_m')} m. A distância em linha reta não basta.", "validacao", "4"),
+        _r("Varrição manual: o meio-fio (sarjeta) acompanha a rua: fica no circuito da rua que "
+           "ele acompanha; a troca de circuito na sarjeta só é certa na esquina (meio da rua, fim "
+           "de rua e ponta de ilha são erro); balão de retorno num circuito só.", "validacao",
+           "5"),
+        _r("Varrição manual: pontos de início e fim na ponta de uma linha do próprio circuito, "
+           f"dentro do polígono e a pelo menos {T('ponto_borda_m')} m da borda.", "validacao",
+           "5"),
+        _r("Varrição manual: polígonos sem sobreposição e sem buracos, com a linha de eixo dentro "
+           "do próprio polígono; nos cruzamentos, quem segue pelo cruzamento fica com ele (se os "
+           "dois seguem, a via mais longa).", "validacao", "5"),
+        _r("Varrição manual: pedaço do circuito do outro lado de um braço de lago não vale (não "
+           "se atravessa a água); rua com circuito de dia e de noite pode ter o eixo de um dentro "
+           "do polígono do outro.", "validacao", "5"),
+        _r(f"Varrição manual: domingo em rodízio (cada equipe varre 1 domingo a cada "
+           f"{T('turmas_domingo')}); folguistas do domingo = pessoas do domingo ÷ {d}, "
+           "arredondado para cima; faixas varridas em domingos alternados contam metade do km do "
+           "mês.", "dimensionamento", "6"),
+        _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
+           "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
+           f"a até {T('apoio_raio_m')} m, ou para o mais perto. Tamanho médio = {tm}.", "formato",
+           "8"),
+        _r("Varrição manual: o plano novo sai de uma cópia inteira do plano original (mantém "
+           "domínios, apelidos e tabelas); só as feições que mudam são editadas, com cópia de "
+           "segurança antes de cada gravação.", "formato", "9"),
+    ]
+
+
+# Regras com os valores padrão do método (perfil SLU-DF pronto, testes).
+REGRAS = regras()
 
 
 # ------------------------------------------------------------------ contas simples
@@ -158,11 +409,34 @@ def media_alvo(km_semana, duplas, dias_por_dupla=DIAS_POR_DUPLA,
     return km_semana / float(varredores * duplas * dias_por_dupla)
 
 
-def tamanho_medio_texto(media_varredor, varredores=VARREDORES_POR_EQUIPE):
+def tamanho_medio(circuitos, regra="por_dia", varredores=VARREDORES_POR_EQUIPE):
+    """Tamanho médio geral do mapa, em km de sarjeta por equipe: a média por varredor
+    arredondada em 2 casas × varredores (como o texto do mapa A4).
+    circuitos: [{"km" (sarjeta da equipe), "dias" (seg..sáb[, dom])}]; circuito só de domingo
+    fica de fora.
+    regra 'por_dia' (padrão): média pesada pelos dias de varrição de segunda a sábado
+              (Σ km × dias ÷ Σ dias), a média que a dupla varre num dia de trabalho;
+    regra 'simples': média dos circuitos, cada circuito conta uma vez.
+    Cada edital pode pedir uma (parâmetro 'tamanho_medio')."""
+    L = [(float(c.get("km") or 0.0), sum(dias_semana(c.get("dias") or ())))
+         for c in circuitos]
+    L = [(km, n) for km, n in L if n > 0]
+    if not L:
+        return 0.0
+    if converter("tamanho_medio", regra) == "simples":
+        m = sum(km for km, _ in L) / len(L)
+    else:
+        m = sum(km * n for km, n in L) / float(sum(n for _, n in L))
+    return round(round(m / varredores, 2) * varredores, 2)
+
+
+def tamanho_medio_texto(media_varredor=None, varredores=VARREDORES_POR_EQUIPE, km=None):
     """Texto do mapa A4: a média por varredor (2 casas) × 2, ex.: 2,89 → 'TAMANHO MÉDIO GERAL:
-    5,78 km' (pedido do usuário em 10/12/2026)."""
-    v = round(round(media_varredor, 2) * varredores, 2)
-    return f"TAMANHO MÉDIO GERAL: {v:.2f} km".replace(".", ",")
+    5,78 km' (pedido do usuário em 10/12/2026). Com km= (o tamanho_medio() já calculado), só
+    escreve o texto."""
+    if km is None:
+        km = round(round(media_varredor, 2) * varredores, 2)
+    return f"TAMANHO MÉDIO GERAL: {km:.2f} km".replace(".", ",")
 
 
 def folguistas_domingo(pessoas_domingo, dias_trabalho=DIAS_POR_DUPLA):
@@ -193,16 +467,26 @@ def _grupo_de(ra, grupos_folga):
     return f"RA {ra}"
 
 
-def fechar(circuitos, grupos_folga=None, teto=TETO_KM_VARREDOR, efetivo=None,
-           varredores=VARREDORES_POR_EQUIPE):
+def fechar(circuitos, grupos_folga=None, teto=None, efetivo=None, varredores=None, par=None):
     """Fecha as equipes de um plano pronto (os dias de cada circuito já valem).
 
     circuitos: [{"codigo", "ra", "turno" ('Diurno'/'Noturno'), "dias" (seg..sáb[, dom]),
                  "km" (sarjeta da equipe, em km)}]
     grupos_folga: {nome: [RAs]} que dividem folguista; RA fora de grupo fica sozinha.
     efetivo: {turno: duplas disponíveis} (opcional).
+    par: valores do edital ({nome: valor}, ver PARAMETROS); o que faltar fica com o padrão.
+         teto= e varredores= ganham de par (compatibilidade).
+    Folguistas do grupo = (folgas + dias de circuito avulso) ÷ dias de trabalho por semana,
+    arredondado para cima. Folgas: cada equipe de 6 dias tem (6 − dias de trabalho) por semana
+    (1 na 5x2, nenhuma na 6x1); cada dupla de 5 dias, (5 − dias de trabalho), se passar de 0.
     Devolve dict com 'linhas' (por RA e turno), 'turnos', 'acima' (circuitos acima do teto),
-    'fora' (circuitos fora do método), 'avisos', 'media' e 'n'."""
+    'fora' (circuitos fora do método), 'avisos', 'media', 'tamanho_medio', 'parametros' e 'n'."""
+    par = parametros(par)
+    teto = par["teto_km_varredor"] if teto is None else float(teto)
+    varredores = par["varredores_por_equipe"] if varredores is None else int(varredores)
+    dias_trab = par["dias_trabalho_semana"]
+    folga6, folga5 = max(0, 6 - dias_trab), max(0, 5 - dias_trab)
+    max_av = {k: par["max_avulsos_" + k.lower()] for k in MAX_AVULSOS}
     Q = {}
     acima, fora, domingo = [], [], []
     for c in circuitos:
@@ -259,8 +543,8 @@ def fechar(circuitos, grupos_folga=None, teto=TETO_KM_VARREDOR, efetivo=None,
         b = m - sab                                     # duplas de 5 dias (seg a sex)
         r1 = sum(a1[:5]) - 5 * m + (a1[5] - sab)        # A1 avulsos
         for k, nm in ((x3, "A3"), (x2, "A2"), (r1, "A1")):
-            if k > MAX_AVULSOS[nm]:
-                avisos.append(f"{nome}: {k} {nm} avulsos (máximo {MAX_AVULSOS[nm]} para fechar "
+            if k > max_av[nm]:
+                avisos.append(f"{nome}: {k} {nm} avulsos (máximo {max_av[nm]} para fechar "
                               "nas 3 formas)")
         P = q["D1"] + pares + trios + sab
         linhas.append(dict(
@@ -281,10 +565,11 @@ def fechar(circuitos, grupos_folga=None, teto=TETO_KM_VARREDOR, efetivo=None,
         for g in sorted({x["grupo"] for x in L}):
             G = [x for x in L if x["grupo"] == g]
             p = sum(x["equipes_6dias"] for x in G)
+            cobrir = p * folga6 + sum(x["duplas_5dias"] for x in G) * folga5
             dv = sum(x["dias_avulso"] for x in G)
             x3 = sum(x["avulsos_a3"] for x in G)
             x2 = sum(x["avulsos_a2"] for x in G)
-            f = int(math.ceil((p + dv) / 5.0))
+            f = int(math.ceil((cobrir + dv) / float(dias_trab)))
             minimo = x3 + int(math.ceil(x2 / 2.0))
             if minimo > f:
                 avisos.append(f"{turno} – {g}: avulsos demais para {f} folguista(s) (A3 {x3}, "
@@ -298,9 +583,9 @@ def fechar(circuitos, grupos_folga=None, teto=TETO_KM_VARREDOR, efetivo=None,
                         else "Diurno") == turno:
                     for i, v in enumerate(dias_semana(c.get("dias") or ())):
                         por_dia[i] += v
-            grupos.append(dict(grupo=g, folgas=p, dias_avulso=dv, folguistas=f,
-                               dias_livres=5 * f - p - dv, duplas_6x1=max(por_dia),
-                               por_dia=por_dia))
+            grupos.append(dict(grupo=g, folgas=cobrir, dias_avulso=dv, folguistas=f,
+                               dias_livres=dias_trab * f - cobrir - dv,
+                               duplas_6x1=max(por_dia), por_dia=por_dia))
         P = sum(x["equipes_6dias"] for x in L)
         B = sum(x["duplas_5dias"] for x in L)
         F = sum(g["folguistas"] for g in grupos)
@@ -326,7 +611,9 @@ def fechar(circuitos, grupos_folga=None, teto=TETO_KM_VARREDOR, efetivo=None,
                 avisos=avisos, n=sum(x["circuitos"] for x in linhas),
                 media=round(Wt / (varredores * dt), 3) if dt else 0.0,
                 # sem arredondar: o texto do tamanho médio arredonda uma vez só (2 casas)
-                media_exata=Wt / (varredores * dt) if dt else 0.0)
+                media_exata=Wt / (varredores * dt) if dt else 0.0,
+                tamanho_medio=tamanho_medio(circuitos, par["tamanho_medio"], varredores),
+                teto=teto, varredores=varredores, parametros=par)
 
 
 # ------------------------------------------------------------------ geometria
@@ -371,7 +658,7 @@ def espalhado(geoms, encosta=ENCOSTA_M, lim=None):
     """Aviso de circuito espalhado, igual ao da Reformulação do P5. geoms: as linhas da rota do
     circuito (ou as partes delas). Pedaço = linhas que se encostam (até `encosta` m). A dupla
     anda de pedaço em pedaço pelo elo mais curto, a partir do pedaço mais comprido.
-    Marca o circuito quando:
+    Marca o circuito quando (limites padrão do método; `lim` troca, ver limites_espalhado):
       - algum pedaço fica a mais de 250 m do resto; ou
       - anda mais de 400 m no total entre pedaços; ou
       - tem 4 pedaços ou mais com mais de 60 m entre eles; ou
@@ -581,3 +868,42 @@ def chave_vm(texto):
     """'VM 18', 'vm018', 'VM-18' → 'VM018' (3 algarismos)."""
     m = re.search(r"(\d+)", str(texto or ""))
     return f"VM{int(m.group(1)):03d}" if m else None
+
+
+def _turno(t):
+    s = str(t or "").strip().lower()
+    if not s:
+        return None
+    return "Noturno" if s.startswith(("not", "noi")) else "Diurno"
+
+
+def corrigir_turnos(distribuicao, listas, circuitos):
+    """Turno da lista de duplas contra a planilha de distribuição (decisão de 11/12/2026).
+
+    distribuicao: {chave (VM): {"turno", "circuitos": [códigos]}} — quem faz o quê hoje;
+    listas: {chave: turno} — o turno na lista mais nova (PDF ou planilha; listas_validas e
+            juntar_listas);
+    circuitos: {código: {"ra", "turno"}} — os circuitos de hoje.
+    Quando os turnos diferem, vale o da lista. Fica com o circuito do turno da lista, na mesma
+    RA, que ninguém faz na distribuição, se houver um só; senão, fica sem circuito de hoje (o
+    planejamento decide). Aceita 'Dia'/'Noite' e 'Diurno'/'Noturno'. Muda 'distribuicao' no
+    lugar e devolve [{chave, de, para, antes, circuito (o novo ou None), livres}]."""
+    feitos = {c for d in distribuicao.values() for c in d.get("circuitos") or ()}
+    out = []
+    for k in sorted(distribuicao, key=str):
+        d = distribuicao[k]
+        de, para = _turno(d.get("turno")), _turno(listas.get(k))
+        if not de or not para or de == para:
+            continue
+        antes = sorted(d.get("circuitos") or (), key=str)
+        ras = {circuitos[c].get("ra") for c in antes if c in circuitos}
+        livres = sorted((c for c, p in circuitos.items() if p.get("ra") in ras
+                         and _turno(p.get("turno")) == para and c not in feitos), key=str)
+        novo = livres[0] if len(livres) == 1 else None
+        d["turno"] = para
+        d["circuitos"] = [novo] if novo is not None else []
+        if novo is not None:
+            feitos.add(novo)
+        out.append(dict(chave=k, de=de, para=para, antes=antes, circuito=novo,
+                        livres=len(livres)))
+    return out

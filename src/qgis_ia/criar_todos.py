@@ -834,7 +834,9 @@ def _criar_slu(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist, limite
         pe = destino
     det = {"servico": s, "nome": pl["nome"], "lote": lote, "empresa": empresa,
            "plano_existente": pe, "turnos": pl["turnos"], "pasta_saida": pasta_saida,
-           "validar": validar and bool(pe), "corrigir": corrigir, "textos": textos}
+           "validar": validar and bool(pe), "corrigir": corrigir, "textos": textos,
+           # valores que o edital pede para o método (perfil, seção parametros)
+           "parametros": P.parametros_do_perfil(p, s)}
     out = P.criar_plano(det, carregar=False,
                         limite_df=limite if E.SERVICOS[s]["grupo"] == "demanda" else None)
     out["frota"] = info_frota

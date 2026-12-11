@@ -11,9 +11,52 @@ No código:
   órgão. O resumo do fechamento sai em `varricao_5x2`. Para desligar, use `regras_varricao=False`;
 - `src/qgis_ia/planos/perfil.py` → `perfil_slu_df()`: as regras entram no perfil SLU
   (tipo `dimensionamento`, `validacao` ou `formato`) e são usadas na redação e na conferência dos planos;
-- testes: `tests/test_varricao_manual.py`.
+- testes: `tests/test_varricao_manual.py` e `tests/test_parametros_varricao.py`.
 
 Os números de efetivo do contrato não ficam no repositório. Use `efetivo={'Diurno': n, 'Noturno': m}` em `fechar()`.
+
+## Valores que cada edital pede
+
+Os números deste documento (teto, média, dupla, 5x2, 4,33, distâncias) são o **padrão do
+método**, tirados do lote de referência. Cada edital pede valores diferentes, então todos são
+ajustáveis (`PARAMETROS` em `varricao_manual.py`). O que o edital não diz fica com o padrão.
+
+| Nome | Padrão | O que é |
+|---|---|---|
+| `varredores_por_equipe` | 2 | pessoas que varrem juntas um circuito (2 = dupla) |
+| `dias_trabalho_semana` | 5 | escala de cada pessoa: 5 = 5x2, 6 = 6x1 (de 4 a 6) |
+| `semanas_mes` | 4,33 | km por mês = km × dias por semana × semanas |
+| `teto_km_varredor` | 3,30 | km de sarjeta por varredor por dia, no máximo |
+| `teto_preferido_km_varredor` | 3,15 | até onde é preferível ficar |
+| `media_alvo_km_varredor` | 2,88 | meta da média geral do plano |
+| `tamanho_medio` | por_dia | como calcular o tamanho médio do mapa (`por_dia` ou `simples`, item 8) |
+| `turmas_domingo` | 3 | rodízio do domingo: 1 domingo a cada N |
+| `max_avulsos_a3`, `_a2`, `_a1` | 1, 2, 4 | avulsos por RA e turno, no máximo |
+| `encosta_m`, `vizinha_m` | 30, 120 | ruas do mesmo bloco e rua vizinha (m) |
+| `salto_bloco_m`, `isolado_max_m` | 250, 700 | pedaço separado do corpo e bloco isolado (m) |
+| `travessia_m` | 200 | ruas de frente na divisa de uma travessia (m) |
+| `ponto_borda_m` | 1 | início e fim a pelo menos isso da borda (m) |
+| `apoio_raio_m` | 30 | raio do ponto de apoio (m) |
+| `espalhado_*` | 250, 400, 60, 3, 3, 800, 150 | limites do aviso de circuito espalhado (item 4) |
+
+Onde ajustar:
+- **Perfil do contrato**, seção `parametros`: a leitura do edital pela IA grava só os valores que
+  o edital pede (`{servico, nome, valor, fonte}`; o valor fica como no edital, ex.: "3,30 km").
+  A janela "Planos do Contrato" mostra a seção, e o Criar Todos usa esses valores.
+- **Janela inicial** (Varrição Manual → "2. Detalhes do projeto" → "Valores do edital"): os 8
+  primeiros da tabela. Começam com o que o perfil traz e, no resto, com o padrão do método.
+  Os botões "Valores sugeridos" e "Padrão do método" voltam a eles. Ficam no
+  `qgis_ia_projeto.json`. Ao reabrir, o que o usuário mudou fica e o resto segue o perfil (se o
+  edital foi lido depois).
+- **Conferência**: `slu_validar_gdb(..., parametros={nome: valor})`.
+  - Valor que não vale (texto sem número, fora do limite, nome desconhecido) fica com o padrão e
+    sai como aviso `parametros`. Ele não impede o plano.
+  - Também sai aviso quando os valores não combinam entre si (`conferir_parametros()`), por
+    exemplo um teto preferível acima do teto.
+- **No código**:
+  - `parametros(ajustes)` junta os valores do edital com o padrão;
+  - `regras(par)` escreve as regras com os valores;
+  - `fechar(..., par=...)` e `limites_espalhado(par)` usam os valores nas contas.
 
 ---
 
@@ -28,6 +71,9 @@ Os números de efetivo do contrato não ficam no repositório. Use `efetivo={'Di
 - A caminhada entre pedaços do mesmo circuito não entra no km de sarjeta.
 
 ## 2. Teto e média
+
+Os números abaixo são o padrão do método. O edital pode pedir outros (ver "Valores que cada
+edital pede").
 
 - **Teto**: 3,30 km de sarjeta por varredor por dia, ou seja, 6,60 por dupla.
   - O teto começou em 3,02 e depois foi para 3,15.
@@ -64,6 +110,9 @@ Os números de efetivo do contrato não ficam no repositório. Use `efetivo={'Di
 - **Folguistas do grupo** = (folgas + dias de avulso) ÷ 5, arredondado para cima.
   - Cada A3 avulso pede um folguista próprio.
   - Cabem 2 A2 avulsos num folguista.
+  - Com outra escala no edital (`dias_trabalho_semana` = d):
+    - cada equipe de 6 dias tem (6 − d) folgas por semana: 1 na 5x2, nenhuma na 6x1;
+    - folguistas = (folgas + dias de avulso) ÷ d, arredondado para cima.
 - **Duplas do turno** = equipes de 6 dias + duplas de 5 dias + folguistas. O total tem de caber no efetivo do turno.
 - **Grupos de RAs que dividem folguista:**
   - são formados pela distância entre as áreas varridas;
@@ -189,6 +238,24 @@ Os números de efetivo do contrato não ficam no repositório. Use `efetivo={'Di
   - entre versões do mesmo arquivo ("X.pdf" e "X (1).pdf"), vale só a mais nova;
   - os arquivos são lidos do mais antigo para o mais novo (`listas_validas()`, `juntar_listas()`);
   - chave do VM com 3 algarismos (`chave_vm()`: "VM 18" → "VM018").
+- **Turno da lista contra a planilha de distribuição** (`corrigir_turnos()`):
+  - quando o VM está num turno na lista de duplas e em outro na planilha de quem faz o quê
+    hoje, vale o turno da lista;
+  - o VM fica com o circuito do turno da lista, na mesma RA, que ninguém faz na distribuição,
+    se houver um só;
+  - se houver mais de um, ou nenhum, ele fica sem circuito de hoje e o planejamento decide;
+  - o erro é avisado a quem cuida da planilha, que não é alterada.
+- **Relação dos varredores por RA e onde falta gente:**
+  - uma linha por pessoa: equipe nova, VM, turno, RA de hoje e RA nova;
+  - situação de cada pessoa:
+    - fica na mesma RA;
+    - vem de outra RA;
+    - falta gente: dupla nova sem VM;
+    - falta nome: VM sem nome nas listas;
+  - saldo de cada RA e turno: novo − hoje = chegam − saem + falta gente + 3º varredor novo − 3º
+    varredor de hoje;
+  - o 3º varredor de uma equipe que deixa de ter 3º vai para onde falta, no mesmo turno;
+  - se faltar no outro turno, alguém troca de turno, ou entra uma reserva.
 - **Quadro para leigos:**
   - nunca mostrar dupla quebrada (por exemplo, 211,6);
   - explicar equipe por equipe, com os circuitos, até fechar o total de pessoas.
@@ -211,6 +278,12 @@ Os números de efetivo do contrato não ficam no repositório. Use `efetivo={'Di
 - **Texto do tamanho médio:**
   - "TAMANHO MÉDIO GERAL: x,xx km" = média por varredor, arredondada **uma vez** em 2 casas, × 2;
   - exemplo: 2,89 × 2 = 5,78 (`tamanho_medio_texto()`).
+  - A média pode ser de dois jeitos (`tamanho_medio`; cada edital pode pedir um):
+    - `por_dia` (padrão): pesada pelos dias de varrição de seg a sáb, Σ km × dias ÷ Σ dias. É a
+      média que a equipe varre num dia de trabalho;
+    - `simples`: média dos circuitos, cada um conta uma vez.
+  - Circuito só de domingo fica de fora.
+  - Na varrição mecanizada a equipe é a máquina: use `varredores=1` em `tamanho_medio()`.
 - **Logos:** ficam na pasta `Codigo/Logos` da plataforma, fora do repositório.
 
 ## 9. Como gravar
@@ -244,20 +317,24 @@ Os números de efetivo do contrato não ficam no repositório. Use `efetivo={'Di
 
 ## 10. O que a conferência do plugin faz com estas regras
 
-`slu_validar_gdb(gdb, servico='P5')` acrescenta, como avisos:
+`slu_validar_gdb(gdb, servico='P5', parametros={...})` acrescenta, como avisos (com os valores
+do edital; sem `parametros`, os do padrão do método):
 
 | Regra | Aviso |
 |---|---|
-| `teto_varredor` | circuito acima de 3,30 km por varredor |
+| `teto_varredor` | circuito acima do teto por varredor (padrão 3,30 km) |
 | `frequencia_metodo` | circuito com 4 ou 5 dias de seg a sáb (o método fecha só D1, A3, A2 e A1) |
 | `fechamento_5x2` | avulsos acima do limite, A3/A2 com dias fora do padrão, A1 de sábado demais, efetivo insuficiente |
 | `circuito_espalhado` | os critérios do item 4 |
-| `ponto_borda` | ponto de início ou fim a menos de 1 m da borda do polígono |
+| `ponto_borda` | ponto de início ou fim perto demais da borda do polígono (padrão 1 m) |
+| `parametros` | valor do edital que não vale (fica o padrão) ou valores que não combinam entre si |
 
-O relatório .xlsx da conferência ganha a aba "Fechamento 5x2". O resultado traz também `varricao_5x2`:
+O relatório .xlsx da conferência ganha a aba "Fechamento 5x2", com a tabela "Parâmetros usados"
+(valor e origem: edital ou padrão do método). O resultado traz também `varricao_5x2`:
 - por turno: equipes de 6 dias, duplas de 5 dias, folguistas, duplas na 5x2 e na 6x1, média e grupos de folga;
 - por RA;
-- a média geral e o texto do tamanho médio.
+- a média geral e o texto do tamanho médio;
+- `parametros` (todos os valores usados) e `parametros_ajustados` (só os do edital).
 
 Conferido no plano real do P5 (só leitura):
 - o fechamento na 5x2 e na 6x1 dá os mesmos números dos scripts da Reformulação;

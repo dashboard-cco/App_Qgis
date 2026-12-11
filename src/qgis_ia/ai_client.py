@@ -202,7 +202,9 @@ Arquivos de cada plano: .gdb (ex.: CC01.gdb), .xlsx e .docx.
     (gera .gdb + .xlsx + .docx de uma vez; use quando pedirem "criar/gerar o plano")
 32. slu_criar_gdb          params: {"servico": "P5", "lote": 2, "pasta_saida": "C:/planos"}
 33. slu_validar_gdb        params: {"gdb_path": "C:/planos/VA02.gdb",
-                                    "relatorio_xlsx": "C:/planos/VA02_relatorio.xlsx"}
+                                    "relatorio_xlsx": "C:/planos/VA02_relatorio.xlsx",
+                                    "parametros": {"teto_km_varredor": 3.5}}
+    (parametros: só na varrição manual, os valores que o edital pede; o resto fica no padrão)
 34. slu_preencher_atributos params: {"gdb_path": "C:/planos/VA02.gdb", "sobrescrever": false}
 35. slu_exportar_xlsx      params: {"gdb_path": "...", "saida_xlsx": "..."}
 36. slu_gerar_programacao_trimestral params: {"servico": "P10", "lote": 1, "ano": 2026,

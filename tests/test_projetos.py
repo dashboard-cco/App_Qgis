@@ -191,9 +191,9 @@ try:
         p_ = an.passo({"texto": "g", "ferramenta": "planos_salvar_secao", "entrada": {"secao": s}})
     check(45 < p_ < 70, f"seções gravadas: {p_}")
     for s in ("servicos", "camadas", "entregaveis", "insumos", "regras", "recursos", "equipes",
-              "turnos", "pendencias"):
+              "turnos", "parametros", "pendencias"):
         p_ = an.passo({"texto": "g", "ferramenta": "planos_salvar_secao", "entrada": {"secao": s}})
-    check(p_ == 98, f"12 seções = 98%: {p_}")
+    check(p_ == 98, f"13 seções = 98%: {p_}")
     ev = LC.interpretar('{"type":"assistant","message":{"content":[{"type":"tool_use",'
                         '"name":"mcp__qgis-planos__planos_salvar_secao","input":{"secao":"lotes"}}]}}')
     check(ev["ferramenta"] == "planos_salvar_secao" and ev["entrada"]["secao"] == "lotes",

@@ -89,7 +89,11 @@ serviço **antes** de criar, com os valores do edital (dá para mudar e *Recalcu
   pontos de apoio. Tudo em [docs/regras-varricao-manual.md](docs/regras-varricao-manual.md);
   as contas em `src/qgis_ia/varricao_manual.py`. A conferência do plano de varrição manual
   (`slu_validar_gdb`) avisa o que foge dessas regras e traz o resumo do fechamento
-  (`varricao_5x2`).
+  (`varricao_5x2`). Esses números são o padrão do método. **Cada edital pede valores
+  diferentes**, então são ajustáveis: teto, média, varredores por equipe, escala, semanas por
+  mês, tamanho médio do mapa e os limites do método. Os valores vêm do perfil do contrato
+  (seção `parametros`, lida do edital) e do quadro "Valores do edital" nos detalhes do
+  projeto. O que o edital não diz fica com o padrão.
 - **Varrição mecanizada:** avenidas; km por varredeira/turno (também em sarjetas) →
   circuitos em rodízio.
 - A varrição manual e a mecanizada saem **sempre em arquivos separados** (pasta, mapa,
@@ -138,8 +142,9 @@ contrato pede, a partir do edital e das especificações técnicas:
 
 1. **Documentos** — coloque o edital, os anexos e as especificações (PDF, DOCX ou TXT).
 2. **Requisitos** — a IA lê tudo e monta o perfil do contrato (`contrato.json`): serviços,
-   lotes, camadas e campos exigidos, entregáveis, insumos, regras e pendências, cada item com
-   documento e página. Também há perfis prontos (SLU-DF 90005/2026).
+   lotes, camadas e campos exigidos, entregáveis, insumos, regras, valores que o edital pede
+   para o método (`parametros`: teto e média de km por varredor, escala…) e pendências, cada
+   item com documento e página. Também há perfis prontos (SLU-DF 90005/2026).
 3. **O que falta** — checklist que compara o perfil com o projeto aberto: 🟢 tem,
    🟡 incompleto, 🔴 falta, ⚪ confirmar.
 4. **Plano** — *Completar perfil com modelo*: lê os .gdb/.gpkg modelo do contratante (ou um
@@ -240,4 +245,5 @@ No QGIS: *Complementos → Gerenciar e instalar complementos → Instalar a part
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_planos_importacao.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_projetos.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_varricao_manual.py
+"C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_parametros_varricao.py
 ```

@@ -909,6 +909,18 @@ class JanelaPlanos(QDialog):
                + (f" · só equipamento {x['equipamento']}" if x.get("equipamento") else "")
                + (f" · {x['observacao']}" if x.get("observacao") else ""),
                perfil.fonte_txt(x))
+        par = p.get("parametros") or []
+        r = no(a, f"Parâmetros do edital ({len(par)})")
+        for x in par:
+            d = perfil._VM.PARAMETRO.get(x.get("nome")) or {}
+            try:
+                v = perfil._VM.texto_valor(x["nome"], perfil._VM.converter(x["nome"],
+                                                                           x.get("valor")))
+                det = f"{v} {d.get('unidade', '')}".strip()
+            except (KeyError, ValueError) as e:
+                det = f"{x.get('valor')!r}: {e} (vale o padrão do método)"
+            no(r, (f"{x['servico']} · " if x.get("servico") else "")
+               + (d.get("rotulo") or str(x.get("nome"))), det, perfil.fonte_txt(x))
         r = no(a, f"Pendências ({len(p['pendencias'])})")
         for x in p["pendencias"]:
             no(r, x)

@@ -16,7 +16,7 @@ def _i(desc):
 
 _SECAO = {"type": "string", "enum": ["contrato", "documentos", "lotes", "servicos", "camadas",
                                      "entregaveis", "insumos", "regras", "recursos", "equipes",
-                                     "turnos", "pendencias"]}
+                                     "turnos", "parametros", "pendencias"]}
 
 SPECS = {
     "planos_situacao": (
