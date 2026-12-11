@@ -260,6 +260,15 @@ edital pede").
     - a ponta de trecho passado que fica dentro do polígono do vizinho recua até ficar 0,5 m dentro do próprio polígono;
     - ponto de início ou fim que ficou sem linha (o trecho foi apagado) vai para a ponta de trecho do próprio circuito mais perto;
     - o resto dos dois circuitos não muda: só a área marcada fica com os dois polígonos.
+  - **avenida com faixas** (de dia o polígono são as faixas dos lados e de noite a faixa do meio, ou o contrário): o polígono fica nos dois turnos, e só ele muda:
+    - trecho companheiro é o que anda lado a lado com a rota do outro turno: metade ou mais do comprimento a até 20 m dela;
+    - o dia ganha a parte do polígono de cada noturno que fica mais perto dos trechos companheiros dele do que dos outros trechos do mesmo noturno;
+    - cada noturno ganha a parte do polígono de dia que fica mais perto da rota dele;
+    - a noite só ganha o que é do circuito de dia da avenida ou vão vazio: polígono de outro circuito de dia vizinho não entra;
+    - falhas que somem: o vão com menos de 2 m entre as faixas, o buraquinho de milímetro, o pedaço cercado que só tinha polígono do outro turno e a mordida na boca da travessa que é só de um turno;
+    - a ilha sem polígono de ninguém (canteiro, rotatória) continua buraco nos dois turnos;
+    - o que é só de um turno (travessa, transversal) continua só dele;
+    - a lasquinha solta que sobra do fechamento dos vãos sai.
 - **Passarelas e tesourinhas:** nos cruzamentos com elas, os polígonos podem ficar um sobre o outro. A conferência conta essas sobreposições à parte.
 - **Pontos de início e fim:**
   - ficam na ponta de uma linha do próprio circuito, dentro do polígono e a pelo menos **1 m** da borda;
