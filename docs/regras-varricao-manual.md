@@ -146,6 +146,12 @@ edital pede").
   - o circuito fecha dentro da área (RA, ou área própria quando o órgão separa, como Vila Planalto, Granja do Torto e Noroeste);
   - a dupla pode mudar de área de um dia para o outro.
 - **Via inteira:** uma via fica num só circuito; a sarjeta não é cortada no meio da via.
+  - exceção, quando o usuário pede ("separa essas duas sarjetas em dois circuitos"): via com uma linha de rota para cada meio-fio pode ficar com cada meio-fio num circuito, o do lado dele. Cada linha continua inteira no seu circuito, e a divisa do polígono passa no meio da via.
+- **Área em outro nível** (parte de cima, com escada para descer e subir):
+  - é circuito só dela. Não se junta com o circuito da rua de baixo, mesmo encostando, porque a dupla teria de descer a escada e subir de novo ("é inviável");
+  - o km fecha em cadeia pelos vizinhos do mesmo turno e das mesmas varrições: o circuito com km sobrando passa uma ponta para o vizinho, e este para o próximo;
+  - pode ficar com partes do polígono dos dois lados da via de baixo (que é de outro circuito), mas não pode virar espalhado.
+- **Desenho do usuário com cores** (um traço por circuito, num print): o laço de uma cor leva o que fica dentro dele, mesmo que hoje seja de um terceiro circuito. O que o desenho não pinta serve para fechar o km, sempre com vizinho de rua.
 - **Circuito compacto:**
   - é um bloco de ruas vizinhas, sem rua alternada com outro circuito;
   - vizinha = rua que encosta (até 30 m) ou que fica a até 120 m sem outra rua do grupo no meio;
