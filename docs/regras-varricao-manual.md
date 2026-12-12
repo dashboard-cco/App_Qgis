@@ -160,6 +160,12 @@ edital pede").
   - os circuitos do mesmo grupo (turno e frequência) ficam com km parecido;
   - o equilíbrio só ajuda circuito mais de 0,3 km abaixo da média do grupo;
   - prefere trocas que não criam pedaço.
+  - **rebalancear depois que o usuário tira sarjeta do plano** (pedido "rebalanceia esses circuitos"):
+    - primeiro a rota e o polígono acompanham a sarjeta dele: trecho que ficou sem sarjeta é apagado, com a parte dele do polígono (a área sai do plano); trecho cuja sarjeta passou para outro circuito vai junto;
+    - depois, só pontas encostadas (rua sem saída, fim de faixa, parte solta), entre circuitos do mesmo turno e das mesmas varrições, até todos ficarem perto da média do grupo. Quem dá pode passar para o vizinho e este para o próximo, em cadeia;
+    - ninguém ganha parte de polígono, e nenhum circuito passa a ser espalhado;
+    - a rua que o usuário passou à mão para um circuito fica nele. A ligação que segura essa rua no resto do circuito também fica, mesmo que isso deixe a conta menos redonda;
+    - ponto de início ou fim só muda se perdeu a rota ou o polígono. Vai para a ponta livre mais perto, que não seja a do outro ponto do circuito.
 - **Barreiras** (a distância em linha reta não basta):
   - **dura**: via que a dupla não atravessa com segurança; o circuito não cruza. No DF: Eixo Rodoviário (Eixão) e Estrada Parque Polícia Militar;
   - **de uma travessia**: o circuito só passa para o outro lado por ruas de frente a até **200 m**, e pedaço longe do outro lado não vale. No DF: L2, W3 e L4 Sul.
