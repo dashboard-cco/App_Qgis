@@ -26,7 +26,7 @@ import math
 import os
 import re
 import unicodedata
-from collections import defaultdict
+from collections import defaultdict, deque
 
 # ------------------------------------------------------------------ parâmetros
 VARREDORES_POR_EQUIPE = 2         # a equipe é uma dupla
@@ -823,6 +823,40 @@ def trecho_de_antes(anel_atual, anel_antes, ponto):
     resto = [cE[i % n] for i in range(b, a + n + 1)]      # de B até A pelo resto do anel
     saem = [cE[i % n] for i in range(a + 1, b)]
     return resto + meio + [resto[0]], saem, meio
+
+
+def cadeia_de_partes(parte, destino, encosta, pode=None):
+    """Partes que passam, e em que ordem, para `parte` chegar ao circuito `destino` sem ninguém
+    ganhar parte de polígono.
+
+    Caso do Lago Norte (13/12): o usuário manda um estacionamento (parte solta de um A1) para o D1,
+    mas ele só encosta numa parte solta de outro D1 (a rua de acesso), e essa rua encosta no D1
+    que recebe. Passar o estacionamento direto daria uma parte nova ao D1; passando antes a rua de
+    acesso, as duas chegam encostadas.
+
+    parte: (circuito, n) da parte pedida; destino: código do circuito que recebe.
+    encosta: {(circuito, n): conjunto de (circuito, n) que ela toca}.
+    pode: função (circuito, n) -> bool para as partes do meio do caminho (ex.: só partes soltas do
+    mesmo turno e das mesmas varrições do destino). Sem ela, qualquer parte serve.
+    Devolve a lista na ordem de passar (a que encosta no destino primeiro, `parte` por último),
+    pelo caminho com menos partes; None quando não há caminho."""
+    vistos = {parte: None}
+    fila = deque([parte])
+    while fila:
+        p = fila.popleft()
+        vizinhas = sorted(encosta.get(p, ()), key=lambda x: (str(x[0]), x[1]))
+        if any(q[0] == destino for q in vizinhas):
+            ordem = []
+            while p is not None:
+                ordem.append(p)
+                p = vistos[p]
+            return ordem
+        for q in vizinhas:
+            if q in vistos or (pode is not None and not pode(q)):
+                continue
+            vistos[q] = p
+            fila.append(q)
+    return None
 
 
 # ------------------------------------------------------------------ pontos de apoio

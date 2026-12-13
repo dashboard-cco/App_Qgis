@@ -485,6 +485,16 @@ edital pede").
     - ele vai inteiro (rota, polígono e sarjeta);
     - as pontas que paravam antes do cruzamento do circuito que recebe vão até o nó (regra do cruzamento);
     - o ponto de início ou fim que ficava nele vai para a ponta livre mais perto do circuito de antes.
+  - círculo em volta de dois circuitos do mesmo turno e das mesmas varrições, com "rebalanceia":
+    - primeiro olhar as partes soltas de um que ficam dentro da área do outro. Exemplo: uma rua que desce pelo meio das ruas do vizinho, com os cruzamentos do vizinho, fica cortada em pedaços soltos;
+    - esses pedaços passam inteiros para o vizinho. O circuito que dá fica com menos partes, ninguém ganha parte e o km/mês não muda (só o dia dessas ruas);
+    - só depois, se ainda faltar km, outras pontas encostadas;
+  - laço numa parte solta de um circuito com "→ D1" (o usuário pede a mudança de frequência, então não precisa perguntar):
+    - quando o print não diz qual D1, vai para o D1 vizinho que mais precisa de km;
+    - se a parte só encosta numa parte solta de outro D1, e essa parte liga ao D1 que recebe (ex.: estacionamento e a rua de acesso dele), passam as duas: primeiro a ligação, depois a parte (`cadeia_de_partes`). Passar a parte direto daria uma parte nova a quem recebe;
+    - o ponto de início ou fim que ficava na parte vai para a ponta livre mais perto do circuito que a perdeu;
+    - o circuito que perdeu a parte pode ficar abaixo de 5 km quando não encosta em nenhum circuito do mesmo turno e das mesmas varrições. Gravar assim e avisar; ruas de outra frequência para completar só com pergunta;
+    - avisar quanto o km/mês sobe (km da parte × diferença de dias × 4,33).
 - **Renumeração:**
   - o código segue a faixa da RA;
   - em sequência: área, diurno/noturno, D1/A3/A2/A1;

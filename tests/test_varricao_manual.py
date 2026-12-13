@@ -210,6 +210,23 @@ def test_trecho_de_antes():
           "trecho de antes: vértice mais perto já igual ao de antes, anel não muda")
 
 
+def test_cadeia_de_partes():
+    # estacionamento (A, 1) do A1 encosta só na rua de acesso (B, 1) de um D1; a rua encosta no D1 C
+    enc = {("A", 1): {("B", 1)}, ("B", 1): {("A", 1), ("C", 0)}, ("C", 0): {("B", 1)}}
+    check(VM.cadeia_de_partes(("A", 1), "C", enc) == [("B", 1), ("A", 1)],
+          "cadeia de partes: passa antes a rua de acesso e depois o estacionamento")
+    check(VM.cadeia_de_partes(("A", 1), "B", enc) == [("A", 1)],
+          "cadeia de partes: parte que já encosta no destino vai sozinha")
+    check(VM.cadeia_de_partes(("A", 1), "D", enc) is None, "cadeia de partes: sem caminho até o destino")
+    check(VM.cadeia_de_partes(("A", 1), "C", enc, pode=lambda p: p != ("B", 1)) is None,
+          "cadeia de partes: parte do meio que não pode ir (corpo do circuito, outro turno) corta o caminho")
+    # dois caminhos: um com uma parte no meio, outro com duas
+    enc2 = {("A", 1): {("B", 1), ("E", 2)}, ("B", 1): {("A", 1), ("F", 3)}, ("F", 3): {("B", 1), ("C", 0)},
+            ("E", 2): {("A", 1), ("C", 0)}}
+    check(VM.cadeia_de_partes(("A", 1), "C", enc2) == [("E", 2), ("A", 1)],
+          "cadeia de partes: pelo caminho com menos partes")
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def test_pontos_apoio(tmp):
     A, B = box(0, 0, 100, 100), box(120, 0, 220, 100)
@@ -500,6 +517,7 @@ if __name__ == "__main__":
     test_fechamento()
     test_geometria()
     test_trecho_de_antes()
+    test_cadeia_de_partes()
     test_perfil()
     test_funcionarios()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
