@@ -223,6 +223,11 @@ edital pede").
   - bico de polígono com menos de 2 mm de largura some nessa validação, e a ponta de rota que só ele cobria volta a ficar fora. Onde a validação completa ainda acusar a ponta:
     - no nó onde ela encontra rota de vizinho, o circuito fica com o setor em volta do trecho, até a bissetriz com cada ramo de rota do vizinho que sai do mesmo nó (no máximo 90 graus de cada lado, alguns centímetros de raio);
     - onde não há rota de vizinho por perto, com um disco de 5 mm em volta da ponta.
+  - regravar um polígono inteiro (ao passar uma rua para ele, tudo vai para a grade de 1 mm) mexe 1 a 2 mm nas divisas longe do que mudou, e pode tirar o bico que deixava a ponta de rota do vizinho a menos de 1 mm da divisa:
+    - com os vértices iguais nos dois polígonos, a validação juntava a ponta com o vértice e aceitava; com eles diferentes, acusa "Must Be Inside" na rota do vizinho, que nem mudou;
+    - acerto (`trecho_de_antes`): o trecho da divisa entre os dois vértices iguais aos de antes mais perto do nó volta a ser o de antes. O resto do polígono fica;
+    - o vizinho que só mudou nesse trecho (por exemplo, pelo acerto de 1 mm) volta inteiro ao de antes;
+    - por isso a validação completa do ArcMap entra no ensaio, antes de gravar, e não só no fim.
 - **Cruzamento entre circuitos diferentes:**
   - o polígono é quebrado no meio-fio;
   - quem fica com o cruzamento:
@@ -472,7 +477,14 @@ edital pede").
   - a coordenada da barra é o canto de cima à esquerda;
   - dois círculos com "muda esses dois" = os dois grupos trocam de dia entre si;
   - seta que leva vias para circuito de outra frequência: perguntar antes de gravar;
-  - mudança de print que foi desfeita e o usuário pede de volta: refazer os mesmos passos da primeira vez, na mesma ordem. O km de cada circuito tem de voltar exatamente ao daquela vez, e o endereçamento volta ao texto daquela vez. A seta para outra frequência continua precisando de pergunta.
+  - mudança de print que foi desfeita e o usuário pede de volta: refazer os mesmos passos da primeira vez, na mesma ordem. O km de cada circuito tem de voltar exatamente ao daquela vez, e o endereçamento volta ao texto daquela vez. A seta para outra frequência continua precisando de pergunta;
+  - seta que devolve ao circuito de antes uma rua que uma gravação já tinha trocado:
+    - desfazer só as feições daquela gravação, voltando exatamente às de antes dela (geometria e campos), e o relatório da RA também;
+    - antes, conferir que estão como aquela gravação deixou. Se alguma mudou depois, não restaurar: refazer pelos passos normais;
+  - trecho que, com a troca, fica longe do resto do circuito (aviso de circuito espalhado): perguntar para onde vai;
+    - ele vai inteiro (rota, polígono e sarjeta);
+    - as pontas que paravam antes do cruzamento do circuito que recebe vão até o nó (regra do cruzamento);
+    - o ponto de início ou fim que ficava nele vai para a ponta livre mais perto do circuito de antes.
 - **Renumeração:**
   - o código segue a faixa da RA;
   - em sequência: área, diurno/noturno, D1/A3/A2/A1;

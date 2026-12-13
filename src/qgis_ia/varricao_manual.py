@@ -773,6 +773,58 @@ def distancia_borda(ponto, poligono):
     return _dist(ponto, borda)
 
 
+def _abre_anel(anel):
+    cs = [(float(p[0]), float(p[1])) for p in anel]
+    return cs[:-1] if len(cs) > 1 and cs[0] == cs[-1] else cs
+
+
+def _area_com_sinal(cs):
+    n = len(cs)
+    return sum(cs[i][0] * cs[(i + 1) % n][1] - cs[(i + 1) % n][0] * cs[i][1] for i in range(n)) / 2.0
+
+
+def trecho_de_antes(anel_atual, anel_antes, ponto):
+    """Volta ao de antes só o trecho de uma divisa em volta de `ponto`.
+
+    Quando um polígono é regravado inteiro (o banco arredonda tudo na grade de 1 mm ao passar uma
+    rua para ele), os vértices das divisas longe do que mudou andam 1 a 2 mm. Onde a rota de um
+    vizinho termina a menos de 1 mm da divisa, a validação do ArcMap (que junta o que está a menos
+    de 1 mm) só aceitava a ponta porque os dois polígonos tinham os mesmos vértices ali; com eles
+    diferentes, acusa "Must Be Inside" na rota do vizinho, que nem mudou. O acerto devolve ao anel o
+    trecho de antes entre os dois vértices mais perto de `ponto` que estão iguais nos dois anéis (um
+    de cada lado); o resto do anel fica como está.
+
+    anel_atual, anel_antes: [(x, y)] do mesmo anel, depois e antes (fechados ou não).
+    Devolve (anel novo fechado, vértices que saíram, vértices que entraram), ou None quando não há
+    vértice igual dos dois lados ou o trecho de antes daria a volta no anel."""
+    cE, cR = _abre_anel(anel_atual), _abre_anel(anel_antes)
+    n, m = len(cE), len(cR)
+    comum = set(cE) & set(cR)
+    if n < 3 or m < 3 or not comum:
+        return None
+    if (_area_com_sinal(cE) > 0) != (_area_com_sinal(cR) > 0):
+        cR = cR[::-1]
+    px, py = float(ponto[0]), float(ponto[1])
+    iN = min(range(n), key=lambda i: math.hypot(cE[i][0] - px, cE[i][1] - py))
+    a = b = iN
+    while cE[a % n] not in comum:
+        a -= 1
+    while cE[b % n] not in comum:
+        b += 1
+    if a == b:                                   # o vértice mais perto já é o de antes
+        return cE + [cE[0]], [], []
+    if b - a >= n:
+        return None
+    iA, iB = cR.index(cE[a % n]), cR.index(cE[b % n])
+    k = (iB - iA) % m
+    if k == 0 or k > m // 2:
+        return None
+    meio = [cR[(iA + j) % m] for j in range(1, k)]
+    resto = [cE[i % n] for i in range(b, a + n + 1)]      # de B até A pelo resto do anel
+    saem = [cE[i % n] for i in range(a + 1, b)]
+    return resto + meio + [resto[0]], saem, meio
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def ligar_pontos_apoio(lugares, areas, raio=APOIO_RAIO_M):
     """Liga cada ponto de apoio aos circuitos novos.

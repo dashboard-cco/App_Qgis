@@ -185,6 +185,31 @@ def test_geometria():
           "distância do ponto até a borda")
 
 
+def test_trecho_de_antes():
+    def ciclo(a):
+        """o anel (fechado) como sequência começando no menor vértice, para comparar."""
+        a = a[:-1]
+        i = a.index(min(a))
+        return a[i:] + a[:i]
+    # antes: divisa de baixo com um bico de 2 mm em (5, 0); o lado direito tinha (10, 5)
+    antes = [(0, 0), (4, 0), (5, 0.002), (5.001, 0.001), (6, 0), (10, 0), (10, 5), (10, 10), (0, 10), (0, 0)]
+    # regravado inteiro: o bico sumiu, (4, 0) andou 1 mm e (10, 5) também andou
+    atual = [(0, 0), (4.001, 0), (6, 0), (10, 0), (10, 5.001), (10, 10), (0, 10), (0, 0)]
+    r = VM.trecho_de_antes(atual, antes, (5, 0.001))
+    novo, saem, entram = r
+    esperado = [(0, 0), (4, 0), (5, 0.002), (5.001, 0.001), (6, 0), (10, 0), (10, 5.001), (10, 10), (0, 10), (0, 0)]
+    check(ciclo(novo) == ciclo(esperado) and saem == [(4.001, 0)] and len(entram) == 3,
+          "trecho de antes: só o trecho em volta do ponto volta (o bico), entre os vértices iguais")
+    check((10, 5.001) in novo and (10, 5) not in novo, "trecho de antes: o resto do anel fica como está")
+    r2 = VM.trecho_de_antes(atual, antes[::-1], (5, 0.001))
+    check(r2 is not None and ciclo(r2[0]) == ciclo(esperado), "trecho de antes: anel de antes no outro sentido")
+    check(VM.trecho_de_antes([(x + 0.5, y) for x, y in atual], antes, (5, 0)) is None,
+          "trecho de antes: sem vértice igual nos dois anéis, não faz nada")
+    r3 = VM.trecho_de_antes(atual, antes, (0, 10))
+    check(r3 is not None and r3[1] == [] and ciclo(r3[0]) == ciclo(atual),
+          "trecho de antes: vértice mais perto já igual ao de antes, anel não muda")
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def test_pontos_apoio(tmp):
     A, B = box(0, 0, 100, 100), box(120, 0, 220, 100)
@@ -474,6 +499,7 @@ if __name__ == "__main__":
     test_contas()
     test_fechamento()
     test_geometria()
+    test_trecho_de_antes()
     test_perfil()
     test_funcionarios()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
