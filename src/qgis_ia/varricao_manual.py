@@ -361,8 +361,9 @@ def regras(par=None):
            f"{T('travessia_m')} m. A distância em linha reta não basta.", "validacao", "4"),
         _r("Varrição manual: o meio-fio (sarjeta) acompanha a rua: fica no circuito da rua que "
            "ele acompanha; a troca de circuito na sarjeta só é certa na esquina (meio da rua, fim "
-           "de rua e ponta de ilha são erro); balão de retorno num circuito só.", "validacao",
-           "5"),
+           "de rua e ponta de ilha são erro); balão de retorno num circuito só. Quando uma rua "
+           "troca de circuito, o pedacinho do meio-fio da rua de frente que foi junto volta para "
+           "quem tinha esse meio-fio.", "validacao", "5"),
         _r("Varrição manual: pontos de início e fim na ponta de uma linha do próprio circuito, "
            f"dentro do polígono e a pelo menos {T('ponto_borda_m')} m da borda.", "validacao",
            "5"),
@@ -371,7 +372,8 @@ def regras(par=None):
            "dois seguem, a via mais longa). Quando uma rua troca de circuito, o cruzamento é "
            "refeito: o eixo de quem passou a seguir vai até o nó, e o de quem passou a perder "
            f"recua até {recuo} m depois do meio-fio, medido na perpendicular (a meia largura da "
-           "rua sai da sarjeta paralela, de cada lado do eixo).", "validacao", "5"),
+           "rua sai da sarjeta paralela, de cada lado do eixo). Vale também entre o dia e a "
+           "noite.", "validacao", "5"),
         _r("Varrição manual: pedaço do circuito do outro lado de um braço de lago não vale (não "
            "se atravessa a água); rua com circuito de dia e de noite pode ter o eixo de um dentro "
            "do polígono do outro.", "validacao", "5"),

@@ -150,6 +150,9 @@ def test_regras():
           "regra da matrícula na escala nominal (zero da frente; repetida em amarelo)")
     check("duas vezes ao dia" in padrao and "exatamente a mesma nos dois turnos" in padrao
           and "só de dia" in padrao, "regra da área varrida de dia e de noite")
+    check("Vale também entre o dia e a noite." in padrao
+          and "volta para quem tinha esse meio-fio" in padrao,
+          "cruzamento refeito também entre dia e noite; pedacinho de meio-fio volta para quem tinha")
     check("teto de 3,30 km" in padrao and "preferível até 3,15" in padrao and "2,88" in padrao
           and "× 4,33" in padrao and "até 30 m" in padrao and "(5x2)" in padrao
           and "÷ 5, arredondado" in padrao and "1 domingo a cada 2" in padrao

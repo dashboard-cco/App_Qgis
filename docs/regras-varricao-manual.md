@@ -241,9 +241,11 @@ edital pede").
     - o eixo de quem passou a seguir é esticado até o nó, para a rota ficar contínua;
     - o eixo de quem passou a perder recua até 0,5 m depois do meio-fio, medido na perpendicular (a rua chega na diagonal: o recuo ao longo da linha é maior; `recuo_no_cruzamento`);
     - o pedaço do cruzamento entre os meios-fios da rua que segue, que ainda era de quem perdeu, passa para quem segue;
-    - o ponto de início ou fim que estava no nó vai para a ponta nova.
+    - o ponto de início ou fim que estava no nó vai para a ponta nova;
+    - vale também entre o dia e a noite: a rua que passou para um circuito da noite e termina no nó de uma rua do dia que segue recua do mesmo jeito, e o pedaço do cruzamento volta para o circuito do dia (e o contrário, da noite para o dia).
 - **Pontas que não encostam** (consertar antes de dividir):
   - no T, a ponta solta é prolongada até a outra linha, se ela estiver a até 3,5 m;
+    - a outra linha é quebrada no ponto do encontro (fica com o pedaço maior; o outro vira linha nova com os mesmos atributos). Ponta no meio de outra linha dá o aviso `linha_intersect` no plugin, mesmo sem erro na topologia do ArcMap, e a rede de rotas é quebrada nos encontros;
   - na esquina (L), as duas pontas vão até o canto, se ele estiver a até 3,5 m;
   - ponta solta a até 8 m do eixo de outro circuito, apontando para ele, conta como T.
 - **Linhas de rota, uma a uma:**
@@ -259,6 +261,7 @@ edital pede").
   - quando uma rua passa entre circuitos de turnos diferentes (ou entre semana e domingo), o acerto da divisa pode deixar lasquinhas novas de um polígono sobre o outro (menos de 1 m² por par de circuitos). Elas saem; a sobreposição entre turnos que já existia antes do acerto fica:
     - lasquinha com as duas rotas dentro é dividida pela rota mais perto;
     - com a rota de um só, fica com ele; sem rota, fica com o circuito da rota mais perto;
+    - a lasquinha entre turnos que já existia também não pode alargar. O polígono regravado na grade de 1 mm avança alguns décimos de milímetro rente a ela, até longe do que mudou: o que cresceu sai do polígono que avançou (se os dois avançaram, do que tem a rota mais longe);
     - o acerto de 1 mm e o dos fiapos, repetidos depois, podem criar outra lasquinha: repetir os três até não sobrar nenhuma;
     - conferir na topologia completa do ArcMap (numa cópia): a conta de "Must Not Overlap" não pode subir;
   - para gravar polígono, arredondar na resolução do banco (0,1 mm). A grade de 1 mm desloca a divisa inteira e cria fiapos novos com os vizinhos.
@@ -269,6 +272,7 @@ edital pede").
 - **Sarjeta dividida:**
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
+  - quando uma rua troca de circuito, o pedacinho de meio-fio que vai junto e fica no meio do meio-fio de outros (no lado reto do T, ou o começo da rua do vizinho logo depois da esquina, com as duas pontas no meio-fio de outro circuito) volta para o circuito que tinha esse meio-fio. Vale também entre o dia e a noite;
   - o balão de retorno fica num circuito só;
   - sarjeta repetida só se for no mesmo circuito;
   - a mesma sarjeta em dois circuitos do **mesmo turno** conta o km duas vezes: é erro (`sarjeta_dois_circuitos`);
