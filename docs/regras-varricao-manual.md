@@ -249,6 +249,11 @@ edital pede").
   - fiapos e espinhos com menos de 0,6 m de largura vão para o vizinho com maior divisa;
   - nunca vai para o vizinho o pedaço onde passa a própria linha de eixo;
   - sobreposição com menos de 1 m² entre vizinhos do mesmo turno é fiapo: fica com o circuito que tem rota nele (ou a rota mais perto) e sai do outro. As das passarelas ficam;
+  - quando uma rua passa entre circuitos de turnos diferentes (ou entre semana e domingo), o acerto da divisa pode deixar lasquinhas novas de um polígono sobre o outro (menos de 1 m² por par de circuitos). Elas saem; a sobreposição entre turnos que já existia antes do acerto fica:
+    - lasquinha com as duas rotas dentro é dividida pela rota mais perto;
+    - com a rota de um só, fica com ele; sem rota, fica com o circuito da rota mais perto;
+    - o acerto de 1 mm e o dos fiapos, repetidos depois, podem criar outra lasquinha: repetir os três até não sobrar nenhuma;
+    - conferir na topologia completa do ArcMap (numa cópia): a conta de "Must Not Overlap" não pode subir;
   - para gravar polígono, arredondar na resolução do banco (0,1 mm). A grade de 1 mm desloca a divisa inteira e cria fiapos novos com os vizinhos.
 - **O meio-fio acompanha a rua:**
   - a sarjeta fica no circuito da rua que ela acompanha;
@@ -454,6 +459,8 @@ edital pede").
   - a validação da topologia não refaz o que o script mexeu, e a lista de erros do usuário fica velha;
   - depois de gravar, regravar a mesma geometria das feições mudadas numa sessão de edição do ArcGIS: a área fica marcada, e o "Validar" do usuário passa a refazê-la;
   - de preferência com o ArcMap fechado. Com ele aberto a marcação entra, mas a sessão termina com erro de trava;
+  - a contagem de áreas alteradas pode parar num teto (999) e não diz se a marcação entrou: conferir pela área coberta, antes x depois;
+  - a regravação pelo ArcGIS junta os vértices que estão a menos de 1 mm uns dos outros (tolerância) e pode tirar buraquinho vazio. A borda mexe até 1 mm e pode criar fiapo com o vizinho. Depois de marcar, conferir de novo (rota dentro, fiapos, sobreposição); o fiapo que aparecer sai por fora, e a área continua marcada;
   - ao validar aparecem também os erros que são do desenho (dia x noite, domingo, passarelas, pontas soltas), para marcar como exceção.
 - **Edição ao mesmo tempo com o usuário** (ArcMap):
   - avisar antes de gravar;
@@ -464,7 +471,8 @@ edital pede").
   - tracejado = noturno;
   - a coordenada da barra é o canto de cima à esquerda;
   - dois círculos com "muda esses dois" = os dois grupos trocam de dia entre si;
-  - seta que leva vias para circuito de outra frequência: perguntar antes de gravar.
+  - seta que leva vias para circuito de outra frequência: perguntar antes de gravar;
+  - mudança de print que foi desfeita e o usuário pede de volta: refazer os mesmos passos da primeira vez, na mesma ordem. O km de cada circuito tem de voltar exatamente ao daquela vez, e o endereçamento volta ao texto daquela vez. A seta para outra frequência continua precisando de pergunta.
 - **Renumeração:**
   - o código segue a faixa da RA;
   - em sequência: área, diurno/noturno, D1/A3/A2/A1;
