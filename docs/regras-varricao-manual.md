@@ -235,10 +235,12 @@ edital pede").
     - se os dois seguem, ou os dois terminam, fica a via mais longa;
   - o eixo de quem perde recua 0,5 m para dentro do próprio polígono;
   - a largura da rua é medida pela sarjeta, entre 6 e 25 m do nó;
+    - cada lado do eixo é medido à parte, só com a sarjeta paralela a ele (mediana das distâncias de 0,8 a 12 m). Os dois lados podem dar bem diferentes: numa rua deu 2,41 m de um lado e 3,51 m do outro (`meias_larguras`);
   - se der menos de 60% da largura típica da área, usa a típica;
   - quando uma rua troca de circuito, o cruzamento é refeito por essa regra:
     - o eixo de quem passou a seguir é esticado até o nó, para a rota ficar contínua;
-    - o eixo de quem passou a perder recua até 0,5 m depois do meio-fio, medido na perpendicular (a rua chega na diagonal: o recuo ao longo da linha é maior);
+    - o eixo de quem passou a perder recua até 0,5 m depois do meio-fio, medido na perpendicular (a rua chega na diagonal: o recuo ao longo da linha é maior; `recuo_no_cruzamento`);
+    - o pedaço do cruzamento entre os meios-fios da rua que segue, que ainda era de quem perdeu, passa para quem segue;
     - o ponto de início ou fim que estava no nó vai para a ponta nova.
 - **Pontas que não encostam** (consertar antes de dividir):
   - no T, a ponta solta é prolongada até a outra linha, se ela estiver a até 3,5 m;

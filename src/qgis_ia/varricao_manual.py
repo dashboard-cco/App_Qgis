@@ -323,6 +323,7 @@ def regras(par=None):
     else:
         tm = ("média por varredor (pesada pelos dias de varrição) × " + str(v) if v > 1 else
               "média dos circuitos pesada pelos dias de varrição")
+    recuo = f"{RECUO_M:.1f}".replace(".", ",")
     return [
         _r(f"Varrição manual ({escala}): {quem}; cada {dupla} trabalha {d} dias por semana"
            + (f", {folga}" if folga else "") + ".", "dimensionamento", "1"),
@@ -367,7 +368,10 @@ def regras(par=None):
            "5"),
         _r("Varrição manual: polígonos sem sobreposição e sem buracos, com a linha de eixo dentro "
            "do próprio polígono; nos cruzamentos, quem segue pelo cruzamento fica com ele (se os "
-           "dois seguem, a via mais longa).", "validacao", "5"),
+           "dois seguem, a via mais longa). Quando uma rua troca de circuito, o cruzamento é "
+           "refeito: o eixo de quem passou a seguir vai até o nó, e o de quem passou a perder "
+           f"recua até {recuo} m depois do meio-fio, medido na perpendicular (a meia largura da "
+           "rua sai da sarjeta paralela, de cada lado do eixo).", "validacao", "5"),
         _r("Varrição manual: pedaço do circuito do outro lado de um braço de lago não vale (não "
            "se atravessa a água); rua com circuito de dia e de noite pode ter o eixo de um dentro "
            "do polígono do outro.", "validacao", "5"),
@@ -823,6 +827,53 @@ def trecho_de_antes(anel_atual, anel_antes, ponto):
     resto = [cE[i % n] for i in range(b, a + n + 1)]      # de B até A pelo resto do anel
     saem = [cE[i % n] for i in range(a + 1, b)]
     return resto + meio + [resto[0]], saem, meio
+
+
+def meias_larguras(medidas, perto=(6.0, 25.0), afastado=(0.8, 12.0), paralela=0.9, minimo=3,
+                   tipica=None):
+    """Meia largura da rua de cada lado do eixo, pela sarjeta (regra do cruzamento).
+
+    Só conta a sarjeta paralela ao eixo, de 6 a 25 m do nó: perto do nó a sarjeta faz a curva da
+    esquina, e longe dele já é outra quadra. Cada lado é medido à parte, porque os dois podem ser
+    bem diferentes (13/12: uma rua de São Sebastião deu 2,41 m de um lado e 3,51 m do outro).
+
+    medidas: [(lado, distância da sarjeta ao eixo, distância ao nó, cosseno do ângulo entre a
+    sarjeta e o eixo)]. O lado pode ter qualquer rótulo (ex.: "esq" e "dir" no sentido do eixo).
+    tipica: meia largura típica da área. O lado que der menos de 60% dela fica com a típica.
+    Devolve {lado: (meia largura, nº de medidas usadas)}, com a mediana das medidas que ficam. O
+    lado com menos de `minimo` medidas fica com a típica, ou com None quando não há típica."""
+    por_lado = {}
+    for lado, dist, ao_no, cos in medidas:
+        ds = por_lado.setdefault(lado, [])        # o lado aparece mesmo sem medida que sirva
+        if (perto[0] <= ao_no <= perto[1] and afastado[0] < dist < afastado[1]
+                and abs(cos) >= paralela):
+            ds.append(float(dist))
+    out = {}
+    for lado, ds in por_lado.items():
+        if len(ds) < minimo:
+            out[lado] = (tipica, len(ds))
+            continue
+        ds = sorted(ds)
+        n = len(ds)
+        w = ds[n // 2] if n % 2 else (ds[n // 2 - 1] + ds[n // 2]) / 2.0
+        if tipica is not None and w < 0.6 * tipica:
+            w = tipica
+        out[lado] = (w, n)
+    return out
+
+
+def recuo_no_cruzamento(sai, seno, recuo=RECUO_M, passo=0.05, folga=3.0):
+    """Quanto o eixo de quem passou a perder o cruzamento recua, medido ao longo dele a partir do nó.
+
+    sai: distância, ao longo do eixo, do nó até o meio-fio da rua que segue;
+    seno: seno do ângulo entre o eixo e esse meio-fio (1 = chega em ângulo reto).
+    A ponta fica `recuo` depois do meio-fio, medido na perpendicular. Quando a rua chega na
+    diagonal, o recuo ao longo do eixo é maior. Anda de `passo` em `passo` (5 cm) e para em
+    `sai + folga`. Ex.: meio-fio a 2,42 m e rua chegando a 84,7° dá 2,97 m, e não 2,92."""
+    r = sai + recuo
+    while (r - sai) * abs(seno) < recuo - 1e-9 and r < sai + folga:
+        r += passo
+    return round(r, 3)
 
 
 def cadeia_de_partes(parte, destino, encosta, pode=None):

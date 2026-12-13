@@ -210,6 +210,30 @@ def test_trecho_de_antes():
           "trecho de antes: vértice mais perto já igual ao de antes, anel não muda")
 
 
+def test_cruzamento():
+    # rua com 2,4 m de um lado e 3,5 m do outro, medida entre 6 e 25 m do nó
+    med = [("esq", 2.4 + 0.01 * (i % 3 - 1), 6 + i, 0.99) for i in range(15)]
+    med += [("dir", 3.5 + 0.01 * (i % 3 - 1), 6 + i, -0.98) for i in range(15)]
+    med += [("esq", 1.0, 3.0, 0.5),            # curva da esquina, perto do nó
+            ("esq", 0.9, 10.0, 0.3),           # sarjeta que não é paralela ao eixo
+            ("dir", 15.0, 12.0, 1.0),          # outra quadra, longe do eixo
+            ("dir", 3.4, 30.0, 1.0)]           # longe do nó
+    w = VM.meias_larguras(med)
+    check(abs(w["esq"][0] - 2.4) < 1e-9 and abs(w["dir"][0] - 3.5) < 1e-9 and w["esq"][1] == 15 and w["dir"][1] == 15,
+          "meia largura: cada lado do eixo à parte, só a sarjeta paralela de 6 a 25 m do nó")
+    w2 = VM.meias_larguras([("esq", 2.0, 8, 1.0), ("esq", 2.2, 9, 1.0), ("dir", 1.0, 3, 1.0)])
+    check(w2 == {"esq": (None, 2), "dir": (None, 0)}, "meia largura: lado com poucas medidas fica sem valor")
+    w3 = VM.meias_larguras([("esq", 1.0, 8 + i, 1.0) for i in range(5)] + [("dir", 3.0, 8 + i, 1.0) for i in range(5)],
+                           tipica=3.0)
+    check(w3 == {"esq": (3.0, 5), "dir": (3.0, 5)}, "meia largura: menos de 60% da típica usa a típica")
+    check(VM.recuo_no_cruzamento(2.4, 1.0) == 2.9, "recuo: rua em ângulo reto, 0,5 m depois do meio-fio")
+    check(VM.recuo_no_cruzamento(2.42, math.sin(math.radians(84.7))) == 2.97,
+          "recuo: rua quase reta (84,7°), 0,5 m na perpendicular dá 2,97 m ao longo do eixo")
+    check(VM.recuo_no_cruzamento(3.0, math.sin(math.radians(45))) == 3.75,
+          "recuo: rua na diagonal (45°) recua mais ao longo do eixo")
+    check(abs(VM.recuo_no_cruzamento(2.0, 0.05) - 5.0) < 0.051, "recuo: para na folga (3 m depois do meio-fio)")
+
+
 def test_cadeia_de_partes():
     # estacionamento (A, 1) do A1 encosta só na rua de acesso (B, 1) de um D1; a rua encosta no D1 C
     enc = {("A", 1): {("B", 1)}, ("B", 1): {("A", 1), ("C", 0)}, ("C", 0): {("B", 1)}}
@@ -517,6 +541,7 @@ if __name__ == "__main__":
     test_fechamento()
     test_geometria()
     test_trecho_de_antes()
+    test_cruzamento()
     test_cadeia_de_partes()
     test_perfil()
     test_funcionarios()
