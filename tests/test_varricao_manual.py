@@ -251,6 +251,45 @@ def test_cadeia_de_partes():
           "cadeia de partes: pelo caminho com menos partes")
 
 
+def test_furo_e_vao():
+    check(abs(VM.largura_media(5 * 0.04, 2 * (5 + 0.04)) - 0.0397) < 1e-3, "faixa de 5 m x 4 cm: ~4 cm de largura média")
+    fio = VM.fecha_furo(5 * 0.0005, 2 * 5.0005, cobre_antes=0.0)
+    check(fio[0] and "sobra de acerto" in fio[1], f"furo de 0,5 mm fecha mesmo sem polígono antes: {fio}")
+    check(VM.fecha_furo(0.25, 2.0, cobre_antes=0.95)[0], "furo de 0,5 x 0,5 que o plano de antes cobria: fecha")
+    ilha = VM.fecha_furo(0.25, 2.0, cobre_antes=0.5)
+    check(not ilha[0] and "ilha" in ilha[1], f"furo que o plano de antes não cobria pode ser ilha: fica ({ilha})")
+    estreito = VM.fecha_furo(27.26, 2 * 27.26 / 0.156, cobre_antes=0.97)
+    check(estreito[0], "furo grande, mas estreito (27 m² com 15,6 cm): fecha se o plano de antes cobria")
+    check(not VM.fecha_furo(900.0, 120.0, cobre_antes=1.0)[0], "miolo de quarteirão (30 x 30): fica")
+    check(not VM.fecha_furo(2 * 0.0015, 2 * 2.0015, cobre_antes=1.0, entre_vizinhos=True)[0],
+          "vão de 1,5 mm entre vizinhos: não se vê, fica")
+    check(VM.fecha_furo(2 * 0.05, 2 * 2.05, cobre_antes=1.0, entre_vizinhos=True)[0],
+          "vão de 5 cm entre vizinhos que o plano de antes cobria: fecha")
+
+
+def test_esquina_do_meio_fio():
+    # meio-fio que desce a rua de cima (x = 20), faz a curva da esquina (raio 5 m) e segue reto até o T em (-40, 0)
+    arco = [(15 + 5 * math.cos(math.radians(-a)), 5 + 5 * math.sin(math.radians(-a))) for a in (0, 22.5, 45, 67.5, 90)]
+    cs = [(20, 30)] + arco + [(0, 0), (-40, 0)]
+    e = VM.esquina_do_meio_fio(cs, ponta=-1)
+    check(e is not None and e[0] == 3 and 100 <= e[1] <= 110,
+          f"esquina mais perto do T: o vértice do meio da curva, com uns 107 graus ({e})")
+    check(VM.esquina_do_meio_fio(cs, ponta=0) == e, "a mesma esquina vista da outra ponta")
+    check(VM.esquina_do_meio_fio([(0, 0), (50, 0), (100, 0.5)], ponta=-1) is None, "meio-fio reto: sem esquina")
+    # duas esquinas: a mais perto da ponta pedida, mesmo que a outra seja mais fechada (56 graus)
+    dois = [(0, 30), (0, 0), (60, 0), (40, 30)]
+    check(VM.esquina_do_meio_fio(dois, ponta=0) == (1, 90.0) and VM.esquina_do_meio_fio(dois, ponta=-1)[0] == 2,
+          f"com duas esquinas, fica a mais perto da ponta ({VM.esquina_do_meio_fio(dois, ponta=0)})")
+    # ângulo no encontro de dois meios-fios de circuitos diferentes
+    a = [(0, 0), (20, 0)]
+    g = VM.troca_em_linha_reta(a, [(20, 0), (40, 0.5)])
+    check(g is not None and g > 175, f"seguem reto: troca em linha reta ({g})")
+    g = VM.angulo_no_encontro(a, [(20, 20), (20, 0)])
+    check(g is not None and abs(g - 90) < 1e-6 and VM.troca_em_linha_reta(a, [(20, 20), (20, 0)]) is None,
+          f"esquina em L: 90 graus, não é linha reta ({g})")
+    check(VM.angulo_no_encontro(a, [(20.5, 0), (40, 0)]) is None, "pontas a 50 cm: não se encontram")
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def test_pontos_apoio(tmp):
     A, B = box(0, 0, 100, 100), box(120, 0, 220, 100)
@@ -543,6 +582,8 @@ if __name__ == "__main__":
     test_trecho_de_antes()
     test_cruzamento()
     test_cadeia_de_partes()
+    test_furo_e_vao()
+    test_esquina_do_meio_fio()
     test_perfil()
     test_funcionarios()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")

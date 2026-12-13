@@ -144,7 +144,7 @@ def test_valores():
 # ------------------------------------------------------------------ regras
 def test_regras():
     import dimensionamento as DM
-    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 19, "REGRAS = regras() com o padrão")
+    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 20, "REGRAS = regras() com o padrão")
     padrao = " ".join(r["descricao"] for r in VM.REGRAS)
     check("o zero da frente não conta" in padrao and "fica em amarelo" in padrao,
           "regra da matrícula na escala nominal (zero da frente; repetida em amarelo)")
@@ -153,6 +153,14 @@ def test_regras():
     check("Vale também entre o dia e a noite." in padrao
           and "volta para quem tinha esse meio-fio" in padrao,
           "cruzamento refeito também entre dia e noite; pedacinho de meio-fio volta para quem tinha")
+    check("lado reto de um T vai para a esquina mais perto" in padrao
+          and "ângulo de 40 a 150 graus, medido com 10 m de cada lado" in padrao
+          and "160 graus ou mais é linha reta" in padrao,
+          "troca de circuito no lado reto do T vai para a esquina")
+    check("pequeno (menos de 1 m²) ou estreito (menos de 20 cm de largura média)" in padrao
+          and "menos de 1 mm de largura sempre entra" in padrao and "em 90% dele" in padrao
+          and "vão com menos de 2 mm não se vê e fica" in padrao
+          and "nenhum furo ou vão novo" in padrao, "furo vazio e vão entre vizinhos")
     check("teto de 3,30 km" in padrao and "preferível até 3,15" in padrao and "2,88" in padrao
           and "× 4,33" in padrao and "até 30 m" in padrao and "(5x2)" in padrao
           and "÷ 5, arredondado" in padrao and "1 domingo a cada 2" in padrao
@@ -178,7 +186,7 @@ def test_regras():
                 {"dias_trabalho_semana": 6}, {"dias_trabalho_semana": 4},
                 {"tamanho_medio": "simples"}, {"max_avulsos_a3": 2, "turmas_domingo": 4}):
         rr = VM.regras(par)
-        ok = ok and len(rr) == 19 and not any(
+        ok = ok and len(rr) == 20 and not any(
             DM._numero_antes(x["descricao"], "equipes") for x in rr)
     check(ok, "nenhuma combinação escreve '<n> equipes' (o dimensionamento lê esse padrão)")
 

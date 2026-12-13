@@ -440,6 +440,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                                       "dias": dias, "turno": turno}
         _checa_sobreposicao_poligonos(rel, poligonos)
         _checa_buraco_de_outro_turno(rel, poligonos)
+        if grupo == "varricao":
+            _checa_furos_e_vaos(rel, poligonos)
 
     # ------------------------------------------------ linhas
     precisa_linha = _circuitos_que_precisam(poligonos, grupo, "linha")
@@ -895,16 +897,116 @@ def _checa_sobreposicao_poligonos(rel, poligonos):
                           "por dois circuitos)", "lm_area_circuito_planejado", fi, ci, inter)
 
 
+def _turno_do_poligono(p):
+    """Turno do circuito nas regras de polígono: o circuito só de domingo é um turno à parte."""
+    dias = p.get("dias") or []
+    if len(dias) == 7 and dias[6] == 1 and not any(dias[:6]):
+        return "Domingo"
+    return p.get("turno")
+
+
+def _buracos(g):
+    """Os buracos (anéis de dentro) de um polígono ou multipolígono OGR, cada um como polígono."""
+    multi = g.GetGeometryName() == "MULTIPOLYGON"
+    for k in range(g.GetGeometryCount() if multi else 1):
+        parte = g.GetGeometryRef(k) if multi else g
+        if parte is None:
+            continue
+        for a in range(1, parte.GetGeometryCount()):        # anel 0 = borda de fora; os outros são buracos
+            b = ogr.Geometry(ogr.wkbPolygon)
+            b.AddGeometry(parte.GetGeometryRef(a).Clone())
+            yield b
+
+
+def _txt_area(a):
+    if a < 1e-4:
+        return f"{a * 1e6:.0f} mm²"
+    if a < 0.01:
+        return f"{a * 1e4:.1f} cm²".replace(".", ",")
+    return f"{a:.2f} m²".replace(".", ",")
+
+
+def _txt_largura(m):
+    return f"{m * 1000:.1f} mm".replace(".", ",") if m < 0.01 else f"{m * 100:.0f} cm"
+
+
+def _checa_furos_e_vaos(rel, poligonos, area_max=VM.FURO_AREA_M2, largura_max=VM.FURO_LARGURA_M,
+                        vao_min=VM.VAO_MIN_M, fio=VM.FURO_FIO_M, perto=0.001, cobre=0.99, minimo_outro=0.5):
+    """Lugar sem polígono de nenhum circuito do turno, pequeno (menos de 1 m²) ou estreito (largura média = 2 × área ÷
+    perímetro, abaixo de 20 cm), achado nos buracos da união dos polígonos de cada turno (varricao_manual.fecha_furo):
+      - furo_vazio: cercado por um polígono só. Sobra de acerto de divisa (cruzamento refeito, grade do banco). O de
+        menos de 1 mm de largura nunca é ilha e sempre entra no polígono; o maior pode ser ilha (canteiro) e só entra
+        se o plano de antes tinha polígono ali;
+      - vao_entre_vizinhos: entre dois ou mais polígonos do turno, com 2 mm de largura ou mais. Vai para o vizinho
+        com mais divisa com ele, se o plano de antes cobria o lugar. Abaixo de 2 mm não se vê e fica dentro da
+        tolerância do ArcGIS (1 mm): fica.
+    O furo de 0,5 m² ou mais coberto pelo outro turno já sai como 'buraco_outro_turno'. O circuito só de domingo é um
+    turno à parte. A divisa de cada polígono com o buraco é medida numa faixa de `perto` m em volta dele."""
+    por_turno = {}
+    for cod, p in poligonos.items():
+        g = p["geom"]
+        por_turno.setdefault(_turno_do_poligono(p), []).append((cod, g, g.GetEnvelope()))
+    outros_turnos = [(cod, p["geom"], p["geom"].GetEnvelope(), _turno_do_poligono(p)) for cod, p in poligonos.items()]
+    for t, lista in por_turno.items():
+        nome_t = t or "sem turno"
+        col = ogr.Geometry(ogr.wkbMultiPolygon)
+        for _, g, _ in lista:
+            if g.GetGeometryName() == "MULTIPOLYGON":
+                for k in range(g.GetGeometryCount()):
+                    col.AddGeometry(g.GetGeometryRef(k))
+            else:
+                col.AddGeometry(g)
+        try:
+            uniao = col.UnionCascaded()
+        except Exception:  # noqa: BLE001 - geometria inválida: a conferência segue sem esta regra
+            uniao = None
+        if uniao is None:
+            rel.aviso("vao_entre_vizinhos", f"Não deu para juntar os polígonos do turno {nome_t} e procurar furos e "
+                      "vãos: confira a geometria", "lm_area_circuito_planejado")
+            continue
+        for b in _buracos(uniao):
+            area = b.GetArea()
+            larg = VM.largura_media(area, b.GetGeometryRef(0).Length())
+            if area >= area_max and larg >= largura_max:
+                continue                                   # miolo de quarteirão, ilha, canteiro
+            faixa = b.Buffer(perto)
+            ef = faixa.GetEnvelope()
+            divisa = {}                                    # circuito -> metros de divisa com o buraco
+            for cod, g, e in lista:
+                if _envelopes_cruzam(ef, e) and faixa.Intersects(g):
+                    a = _area_poligonal(faixa.Intersection(g))
+                    if a > 0:
+                        divisa[cod] = a / perto
+            if not divisa:
+                continue
+            dono = max(divisa, key=divisa.get)
+            fid = poligonos[dono].get("fid")
+            if len(divisa) == 1:
+                if area >= minimo_outro and t and t != "Domingo":
+                    eb, outro = b.GetEnvelope(), 0.0
+                    for cj, gj, ej, tj in outros_turnos:
+                        if tj and tj != t and tj != "Domingo" and _envelopes_cruzam(eb, ej) and b.Intersects(gj):
+                            outro += _area_poligonal(b.Intersection(gj))
+                    if outro >= cobre * area:
+                        continue                           # já sai como buraco_outro_turno
+                txt = ("sobra de acerto, não é ilha: entra no polígono" if larg < fio else
+                       "se não for ilha e o plano de antes tinha polígono ali, entra no polígono")
+                rel.aviso("furo_vazio", f"Polígono do circuito {dono} ({nome_t}) tem um furo vazio de "
+                          f"{_txt_area(area)}, com {_txt_largura(larg)} de largura média: {txt}",
+                          "lm_area_circuito_planejado", fid, dono, b)
+            elif larg >= vao_min:
+                outros = ", ".join(str(c) for c in sorted(divisa, key=divisa.get, reverse=True) if c != dono)
+                rel.aviso("vao_entre_vizinhos", f"Vão de {_txt_area(area)}, com {_txt_largura(larg)} de largura "
+                          f"média, sem polígono entre os circuitos {dono} e {outros} ({nome_t}): se o plano de antes "
+                          f"cobria o lugar, entra no {dono}, que tem mais divisa com ele",
+                          "lm_area_circuito_planejado", fid, dono, b)
+
+
 def _checa_buraco_de_outro_turno(rel, poligonos, cobre=0.99, minimo=0.5):
     """Buraco dentro do polígono de um circuito que está todo coberto pelo polígono de um circuito do outro turno:
     sobra da regra antiga de não sobrepor dia e noite. O polígono de cada turno cobre a rua dele inteira (o miolo de
     quarteirão, sem polígono de ninguém, não é acusado). O circuito só de domingo é um turno à parte."""
-    def turno(p):
-        dias = p.get("dias") or []
-        if len(dias) == 7 and dias[6] == 1 and not any(dias[:6]):
-            return "Domingo"
-        return p.get("turno")
-    itens = [(cod, p["geom"], p["geom"].GetEnvelope(), turno(p)) for cod, p in poligonos.items()]
+    itens = [(cod, p["geom"], p["geom"].GetEnvelope(), _turno_do_poligono(p)) for cod, p in poligonos.items()]
     for ci, gi, ei, ti in itens:
         if not ti:
             continue

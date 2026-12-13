@@ -367,6 +367,47 @@ def test_buraco_de_outro_turno():
     check(not rel5.itens, f"polígono que encaixa no buraco do outro não se sobrepõe: {[i['mensagem'] for i in rel5.itens]}")
 
 
+def test_furos_e_vaos():
+    """Lugar sem polígono do turno, pequeno (menos de 1 m²) ou estreito (largura média abaixo de 20 cm): cercado por um
+    polígono só = furo_vazio; entre dois ou mais = vao_entre_vizinhos (só com 2 mm de largura ou mais). Miolo de
+    quarteirão, buraco ocupado pelo vizinho do mesmo turno e furo coberto pelo outro turno (buraco_outro_turno) não."""
+    def P(wkt, turno="Diurno", d=None, fid=1):
+        return {"geom": ogr.CreateGeometryFromWkt(wkt), "fid": fid, "turno": turno,
+                "dias": d or dias(SEG, TER, QUA, QUI, SEX, SAB)}
+    caixa = "({x0} 0,{x1} 0,{x1} 100,{x0} 100,{x0} 0)"
+    poligonos = {
+        # 1: miolo de quarteirão (30 x 30), furo de 0,5 x 0,5 e furo-fio de 5 m x 0,5 mm
+        1: P("POLYGON(" + caixa.format(x0=0, x1=100) + ",(10 10,40 10,40 40,10 40,10 10),"
+             "(60 60,60.5 60,60.5 60.5,60 60.5,60 60),(70 20,75 20,75 20.0005,70 20.0005,70 20))"),
+        # 2 e 3: vizinhos do mesmo turno; o 2 tem um dente de 10 cm x 2 m na divisa e um de 1 mm x 2 m
+        2: P("POLYGON((200 0,300 0,300 40,299.9 40,299.9 42,300 42,300 70,299.999 70,299.999 72,300 72,300 100,"
+             "200 100,200 0))", fid=2),
+        3: P("POLYGON(" + caixa.format(x0=300, x1=400) + ")", fid=3),
+        # 4: furo de 0,5 x 0,5 ocupado pelo 5, do mesmo turno; furo de 0,8 x 0,8 coberto pelo 6, da noite
+        4: P("POLYGON(" + caixa.format(x0=500, x1=600) + ",(510 10,510.5 10,510.5 10.5,510 10.5,510 10),"
+             "(520 20,520.8 20,520.8 20.8,520 20.8,520 20))", fid=4),
+        5: P("POLYGON((510 10,510.5 10,510.5 10.5,510 10.5,510 10))", fid=5),
+        6: P("POLYGON((519 19,522 19,522 22,519 22,519 19))", turno="Noturno", fid=6),
+        # 7: furo de 0,5 x 0,5 que só um circuito de domingo ocupa: o domingo é turno à parte
+        7: P("POLYGON(" + caixa.format(x0=700, x1=800) + ",(710 10,710.5 10,710.5 10.5,710 10.5,710 10))", fid=7),
+        8: P("POLYGON((709 9,712 9,712 12,709 12,709 9))", turno="Diurno", d=dias(DOM), fid=8),
+    }
+    rel = slu._Relatorio()
+    slu._checa_furos_e_vaos(rel, poligonos)
+    achados = sorted((i["regra"], i["codigo_circuito"]) for i in rel.itens)
+    check(achados == [("furo_vazio", 1), ("furo_vazio", 1), ("furo_vazio", 7), ("vao_entre_vizinhos", 2)],
+          f"furos do 1 e do 7 e o dente de 10 cm entre 2 e 3: {achados}")
+    msgs = {(i["regra"], i["codigo_circuito"], "0,5 mm" in i["mensagem"]): i["mensagem"] for i in rel.itens}
+    fio = msgs.get(("furo_vazio", 1, True), "")
+    check("sobra de acerto" in fio and "25,0 cm²" in fio, f"o furo-fio de 0,5 mm nunca é ilha: {fio}")
+    furo = msgs.get(("furo_vazio", 1, False), "")
+    check("0,25 m²" in furo and "ilha" in furo and "sobra" not in furo, f"o furo de 0,25 m² pode ser ilha: {furo}")
+    vao = msgs.get(("vao_entre_vizinhos", 2, False), "")
+    check("0,20 m²" in vao and "entre os circuitos 2 e 3" in vao and "entra no 2" in vao,
+          f"o vão vai para quem tem mais divisa com ele (2,2 m contra 2 m): {vao}")
+    check(all(i["nivel"] == "aviso" for i in rel.itens), "furo e vão são aviso: a ilha de verdade fica")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
@@ -374,6 +415,7 @@ if __name__ == "__main__":
     test_recodificar_por_ra()
     test_sobreposicao_dia_noite()
     test_buraco_de_outro_turno()
+    test_furos_e_vaos()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)

@@ -199,6 +199,12 @@ edital pede").
   - a linha de eixo fica dentro do próprio polígono;
   - depois de qualquer acerto, conferir se sobrou buraco pequeno, vão ou lasquinha:
     - o buraco ou vão pequeno entra no polígono que está em volta;
+    - pequeno = menos de 1 m², ou estreito = menos de 20 cm de largura média (2 × área ÷ perímetro). Procurar nos buracos da união dos polígonos de cada turno (o circuito só de domingo é um turno à parte), no plano inteiro (`varricao_manual.fecha_furo`):
+      - **furo vazio** (cercado por um polígono só): o de menos de 1 mm de largura é sobra de acerto, nunca é ilha, e sempre fecha. O resto fecha se o plano de antes tinha polígono em 90% dele ou mais; senão pode ser ilha (canteiro, poste) e fica;
+      - **vão entre vizinhos** (encosta em dois ou mais polígonos do turno): com 2 mm de largura ou mais, e coberto pelo plano de antes, vai para o vizinho com mais divisa com ele. Com menos de 2 mm não se vê e fica dentro da tolerância do ArcGIS (1 mm) e da resolução do banco: fica;
+      - o furo coberto só pelo polígono do outro turno também fecha: cada turno cobre a rua dele;
+      - fechar o furo é tirar o anel de dentro, sem mexer em nenhuma coordenada. O vão entra pela união com o vizinho, sem passar pela grade de 1 mm (a grade cria lasquinha nova com o outro vizinho);
+      - a conferência avisa (`furo_vazio`, `vao_entre_vizinhos`);
     - se o outro turno tem o mesmo vão no mesmo lugar, entra nos dois, para a área de dia e de noite continuar igual;
     - pedacinho solto de um vizinho dentro do buraco sai do vizinho;
     - lasquinha solta, sem rota, sai do circuito e vai para o vizinho que encosta nela;
@@ -264,7 +270,8 @@ edital pede").
     - a lasquinha entre turnos que já existia também não pode alargar. O polígono regravado na grade de 1 mm avança alguns décimos de milímetro rente a ela, até longe do que mudou: o que cresceu sai do polígono que avançou (se os dois avançaram, do que tem a rota mais longe);
     - o acerto de 1 mm e o dos fiapos, repetidos depois, podem criar outra lasquinha: repetir os três até não sobrar nenhuma;
     - conferir na topologia completa do ArcMap (numa cópia): a conta de "Must Not Overlap" não pode subir;
-  - para gravar polígono, arredondar na resolução do banco (0,1 mm). A grade de 1 mm desloca a divisa inteira e cria fiapos novos com os vizinhos.
+  - para gravar polígono, arredondar na resolução do banco (0,1 mm). A grade de 1 mm desloca a divisa inteira e cria fiapos novos com os vizinhos;
+  - o nó onde duas divisas se cruzam fora da grade do banco (0,1 mm) é arredondado ao gravar e deixa uma lasquinha de centésimos de milímetro entre os dois vizinhos (ex.: 0,02 mm × 0,7 m). Não se vê e não é sobreposição: a conferência conta só a peça com mais de 0,5 mm de largura ou mais de 1 cm².
 - **O meio-fio acompanha a rua:**
   - a sarjeta fica no circuito da rua que ela acompanha;
   - quando uma rua muda de circuito, todo o meio-fio dela vai junto;
@@ -273,6 +280,11 @@ edital pede").
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
   - quando uma rua troca de circuito, o pedacinho de meio-fio que vai junto e fica no meio do meio-fio de outros (no lado reto do T, ou o começo da rua do vizinho logo depois da esquina, com as duas pontas no meio-fio de outro circuito) volta para o circuito que tinha esse meio-fio. Vale também entre o dia e a noite;
+  - a troca que cai no lado reto de um T (o meio-fio segue reto e muda de circuito no ponto em que a rua de frente chega) vai para a esquina mais perto (`esquina_do_meio_fio`):
+    - esquina = ângulo de 40 a 150 graus entre os dois lados, medido com 10 m de cada lado; 160 graus ou mais é linha reta (`troca_em_linha_reta`);
+    - o meio-fio que chega ao T é cortado no vértice do meio da curva da esquina. O pedaço entre a esquina e o T volta para o circuito que já tinha o meio-fio daquele lado, juntado à linha dele (sem nó novo);
+    - entre duas esquinas possíveis, fica a que devolve o meio-fio a quem já tinha a rua daquele lado. A outra daria a um circuito o meio-fio de uma rua que é só do vizinho;
+    - só a sarjeta muda (km, km/mês e relatórios); os polígonos ficam;
   - o balão de retorno fica num circuito só;
   - sarjeta repetida só se for no mesmo circuito;
   - a mesma sarjeta em dois circuitos do **mesmo turno** conta o km duas vezes: é erro (`sarjeta_dois_circuitos`);
@@ -466,6 +478,11 @@ edital pede").
   - criar uma trava (`GRAVANDO.txt`), que é apagada no fim;
   - se outra sessão estiver gravando, esperar.
 - **Nunca** restaurar o plano inteiro a partir de uma cópia: desfazer só o que mudou.
+- **A conferência de cada gravação compara antes e depois, no plano inteiro:**
+  - furos vazios e vãos entre vizinhos: nenhum novo, nem os de menos de 1 mm;
+  - trocas de circuito do meio-fio em linha reta: nenhuma nova;
+  - sobreposição do mesmo turno: nenhuma nova que se veja.
+  - Um acerto de cruzamentos deixou 10 furos de menos de 1 mm dentro de polígonos, que só apareceram na revisão seguinte: a conferência dele não contava furos.
 - **Gravação por fora do ArcMap não marca área alterada:**
   - a validação da topologia não refaz o que o script mexeu, e a lista de erros do usuário fica velha;
   - depois de gravar, regravar a mesma geometria das feições mudadas numa sessão de edição do ArcGIS: a área fica marcada, e o "Validar" do usuário passa a refazê-la;
@@ -529,6 +546,14 @@ Na conferência geral da varrição (com ou sem as regras do método) há mais d
 |---|---|
 | `linha_dentro_poligono` | rota fora do polígono do próprio circuito, com a tolerância da topologia (1 mm) |
 | `sarjeta_dois_circuitos` | a mesma sarjeta em dois circuitos do mesmo turno (5 cm ou mais em comum) |
+
+E estes avisos de polígono:
+
+| Regra | Aviso |
+|---|---|
+| `buraco_outro_turno` | buraco de 0,5 m² ou mais no polígono de um turno, coberto só pelo polígono do outro turno |
+| `furo_vazio` | lugar sem polígono do turno, cercado por um polígono só, pequeno (menos de 1 m²) ou estreito (menos de 20 cm de largura média). O texto diz se é sobra de acerto (menos de 1 mm) ou se pode ser ilha |
+| `vao_entre_vizinhos` | o mesmo entre dois ou mais polígonos do turno, com 2 mm de largura ou mais; o texto diz o vizinho com mais divisa |
 
 O relatório .xlsx da conferência ganha a aba "Fechamento 5x2", com a tabela "Parâmetros usados"
 (valor e origem: edital ou padrão do método). O resultado traz também `varricao_5x2`:

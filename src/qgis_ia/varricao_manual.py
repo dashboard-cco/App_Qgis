@@ -49,6 +49,14 @@ PONTA_M = 3.5                     # pontas que não encostam: prolonga até 3,5 
 PONTA_EIXO_M = 8.0                # ponta solta a até 8 m do eixo de outro circuito = T
 RECUO_M = 0.5                     # recuo do eixo para dentro do próprio polígono
 CANTEIRO_M = 20.0                 # pista dupla: travessa de até 20 m entre dois cortes
+FURO_AREA_M2 = 1.0                # lugar sem polígono do turno (furo ou vão): pequeno = menos de 1 m²…
+FURO_LARGURA_M = 0.20             # …ou estreito = largura média (2 × área ÷ perímetro) abaixo de 20 cm
+FURO_FIO_M = 0.001                # furo com menos de 1 mm de largura nunca é ilha: sempre fecha
+VAO_MIN_M = 0.002                 # vão entre vizinhos com menos de 2 mm: não se vê (tolerância do ArcGIS), fica
+FURO_COBRE_ANTES = 0.90           # o resto só fecha se o plano de antes tinha polígono em 90% dele
+ESQUINA_GRAUS = (40.0, 150.0)     # meio-fio: esquina = ângulo de 40 a 150 graus entre os dois lados…
+RETA_GRAUS = 160.0                # …e linha reta = 160 graus ou mais…
+MEDIR_ANGULO_M = 10.0             # …medidos com 10 m de cada lado do encontro
 TURMAS_DOMINGO = 2                # domingo em rodízio em 2 ciclos (1ª e 2ª semana): 1 domingo a cada 2
 #                                   (decisão de 11/12/2026; antes eram 3 turmas)
 # aviso de circuito espalhado (medido nas linhas da rota; scripts circuitos_espalhados.py)
@@ -363,7 +371,10 @@ def regras(par=None):
            "ele acompanha; a troca de circuito na sarjeta só é certa na esquina (meio da rua, fim "
            "de rua e ponta de ilha são erro); balão de retorno num circuito só. Quando uma rua "
            "troca de circuito, o pedacinho do meio-fio da rua de frente que foi junto volta para "
-           "quem tinha esse meio-fio.", "validacao", "5"),
+           "quem tinha esse meio-fio. A troca que cai no lado reto de um T vai para a esquina mais "
+           f"perto (ângulo de {ESQUINA_GRAUS[0]:.0f} a {ESQUINA_GRAUS[1]:.0f} graus, medido com "
+           f"{MEDIR_ANGULO_M:.0f} m de cada lado; {RETA_GRAUS:.0f} graus ou mais é linha reta), e o "
+           "meio-fio entre a esquina e o T volta para o circuito que já o tinha.", "validacao", "5"),
         _r("Varrição manual: pontos de início e fim na ponta de uma linha do próprio circuito, "
            f"dentro do polígono e a pelo menos {T('ponto_borda_m')} m da borda.", "validacao",
            "5"),
@@ -374,6 +385,14 @@ def regras(par=None):
            f"recua até {recuo} m depois do meio-fio, medido na perpendicular (a meia largura da "
            "rua sai da sarjeta paralela, de cada lado do eixo). Vale também entre o dia e a "
            "noite.", "validacao", "5"),
+        _r(f"Varrição manual: lugar sem polígono do turno, pequeno (menos de {FURO_AREA_M2:.0f} m²) "
+           f"ou estreito (menos de {FURO_LARGURA_M * 100:.0f} cm de largura média), é furo (cercado "
+           "por um polígono) ou vão (entre vizinhos): o furo com menos de "
+           f"{FURO_FIO_M * 1000:.0f} mm de largura sempre entra no polígono em volta; o resto entra "
+           f"se o plano de antes tinha polígono em {FURO_COBRE_ANTES:.0%} dele, e o vão vai para o "
+           f"vizinho com mais divisa; vão com menos de {VAO_MIN_M * 1000:.0f} mm não se vê e fica. "
+           "Cada turno cobre a rua dele: o furo coberto só pelo outro turno também entra. Depois "
+           "de cada gravação, nenhum furo ou vão novo.", "validacao", "5"),
         _r("Varrição manual: pedaço do circuito do outro lado de um braço de lago não vale (não "
            "se atravessa a água); rua com circuito de dia e de noite pode ter o eixo de um dentro "
            "do polígono do outro.", "validacao", "5"),
@@ -910,6 +929,117 @@ def cadeia_de_partes(parte, destino, encosta, pode=None):
             vistos[q] = p
             fila.append(q)
     return None
+
+
+def largura_media(area, perimetro):
+    """Largura média de um furo ou vão: 2 × área ÷ perímetro (uma faixa comprida de largura L dá L)."""
+    return 2.0 * area / perimetro if perimetro else 0.0
+
+
+def fecha_furo(area, perimetro, cobre_antes, entre_vizinhos=False):
+    """O que fazer com um lugar sem polígono do turno dentro do plano (buraco da união dos polígonos do turno).
+
+    Caso de 13/12: o acerto dos cruzamentos deixou furos de menos de 1 mm de largura dentro de polígonos, e a
+    revisão do arquivo achou outros pequenos e estreitos, de acertos antigos. Cada turno cobre a rua dele, então o
+    furo coberto só pelo outro turno também conta.
+    area, perimetro: do furo ou vão; cobre_antes: fração dele (0 a 1) que o plano de antes cobria com polígono;
+    entre_vizinhos: True quando encosta em dois ou mais polígonos do turno (vão), False quando um só o cerca (furo).
+      - grande (1 m² ou mais e 20 cm ou mais de largura média): miolo de quarteirão ou ilha, fica;
+      - vão com menos de 2 mm: não se vê e fica dentro da tolerância do ArcGIS (1 mm), fica;
+      - furo com menos de 1 mm: sobra de acerto, nunca é ilha, fecha;
+      - o resto fecha se o plano de antes cobria 90% ou mais dele (o vão vai para o vizinho com mais divisa com
+        ele); senão pode ser ilha (canteiro, poste) e fica.
+    Devolve (fecha, motivo)."""
+    larg = largura_media(area, perimetro)
+    if area >= FURO_AREA_M2 and larg >= FURO_LARGURA_M:
+        return False, "grande: miolo de quarteirão ou ilha"
+    if entre_vizinhos and larg < VAO_MIN_M:
+        return False, "vão de menos de 2 mm: não se vê"
+    if not entre_vizinhos and larg < FURO_FIO_M:
+        return True, "furo de menos de 1 mm: sobra de acerto"
+    if cobre_antes >= FURO_COBRE_ANTES:
+        return True, "o plano de antes tinha polígono ali"
+    return False, "o plano de antes não tinha polígono ali: pode ser ilha"
+
+
+def _xy(coords):
+    return [(float(p[0]), float(p[1])) for p in coords]
+
+
+def _ponto_ao_longo(cs, s):
+    """Ponto da linha cs a s metros do começo (limitado às pontas)."""
+    s = max(s, 0.0)
+    for i in range(1, len(cs)):
+        seg = math.hypot(cs[i][0] - cs[i - 1][0], cs[i][1] - cs[i - 1][1])
+        if s <= seg:
+            t = s / seg if seg else 0.0
+            return (cs[i - 1][0] + t * (cs[i][0] - cs[i - 1][0]), cs[i - 1][1] + t * (cs[i][1] - cs[i - 1][1]))
+        s -= seg
+    return cs[-1]
+
+
+def _angulo(v, a, b):
+    """Ângulo em v entre os lados v→a e v→b, em graus (180 = segue reto, 90 = esquina em L)."""
+    u, w = (a[0] - v[0], a[1] - v[1]), (b[0] - v[0], b[1] - v[1])
+    nu, nw = math.hypot(*u), math.hypot(*w)
+    if nu < 1e-6 or nw < 1e-6:
+        return None
+    return math.degrees(math.acos(max(-1.0, min(1.0, (u[0] * w[0] + u[1] * w[1]) / (nu * nw)))))
+
+
+def angulo_no_encontro(a, b, medir=MEDIR_ANGULO_M, encosta=0.05):
+    """Ângulo entre dois meios-fios que se encontram ponta com ponta, medido no encontro até o ponto a `medir` m
+    em cada linha (ou a outra ponta, se ela for mais curta). a, b: [(x, y)].
+    Devolve o ângulo em graus, ou None quando as pontas não se encostam (até `encosta` m)."""
+    ca, cb = _xy(a), _xy(b)
+    for xa in (ca, ca[::-1]):
+        for xb in (cb, cb[::-1]):
+            if math.hypot(xa[0][0] - xb[0][0], xa[0][1] - xb[0][1]) <= encosta:
+                return _angulo(xa[0], _ponto_ao_longo(xa, medir), _ponto_ao_longo(xb, medir))
+    return None
+
+
+def troca_em_linha_reta(a, b, medir=MEDIR_ANGULO_M, reta=RETA_GRAUS):
+    """Meio-fio de dois circuitos que se encontram seguindo reto (160 graus ou mais): troca de circuito no meio da
+    rua ou no lado reto de um T, que é erro (a troca só é certa na esquina). Devolve o ângulo, ou None."""
+    g = angulo_no_encontro(a, b, medir)
+    return g if g is not None and g >= reta else None
+
+
+def esquina_do_meio_fio(coords, ponta=-1, medir=MEDIR_ANGULO_M, graus=ESQUINA_GRAUS):
+    """Vértice da esquina mais perto de uma ponta do meio-fio (ponta 0 = começo, -1 = fim).
+
+    Regra (13/12): quando a troca de circuito cai no lado reto de um T (o meio-fio segue reto e muda de circuito
+    onde a rua de frente chega), ela vai para a esquina mais perto. O meio-fio que chega ao T é cortado nesse
+    vértice, e o pedaço entre a esquina e o T volta para o circuito que já tinha o meio-fio daquele lado, juntado
+    à linha dele (sem nó novo).
+    Em cada vértice, o ângulo é medido com `medir` m de cada lado ao longo da linha; esquina = 40 a 150 graus.
+    A curva da esquina tem vários vértices que passam, a menos de `medir` m um do outro: fica o de menor ângulo (o
+    meio da curva) na primeira curva a partir da ponta.
+    Devolve (índice do vértice em coords, ângulo em graus) ou None quando não há esquina."""
+    if ponta not in (0, -1):
+        raise ValueError("ponta: 0 (começo) ou -1 (fim)")
+    cs = _xy(coords)
+    if ponta == -1:
+        cs = cs[::-1]
+    melhor, andado, ultimo = None, 0.0, None
+    for i in range(1, len(cs) - 1):
+        andado += math.hypot(cs[i][0] - cs[i - 1][0], cs[i][1] - cs[i - 1][1])
+        antes = _ponto_ao_longo(cs[i::-1], medir)               # volta pela linha até a ponta
+        depois = _ponto_ao_longo(cs[i:], medir)
+        g = _angulo(cs[i], antes, depois)
+        if g is not None and graus[0] <= g <= graus[1]:
+            if ultimo is not None and andado - ultimo > medir:
+                break                                           # já é a esquina seguinte
+            ultimo = andado
+            if melhor is None or g < melhor[1]:
+                melhor = (i, g)
+        elif melhor is not None:
+            break                                               # passou da primeira curva que é esquina
+    if melhor is None:
+        return None
+    i, g = melhor
+    return (len(cs) - 1 - i if ponta == -1 else i), round(g, 1)
 
 
 # ------------------------------------------------------------------ pontos de apoio
