@@ -290,6 +290,27 @@ def test_esquina_do_meio_fio():
     check(VM.angulo_no_encontro(a, [(20.5, 0), (40, 0)]) is None, "pontas a 50 cm: não se encontram")
 
 
+def test_pedacinho_e_km():
+    # pedacinho de meio-fio no meio do meio-fio de outros: volta para quem tinha
+    check(VM.dono_do_pedacinho([7], [7, 9], dono_antes=7, parte_antes=1.0)[0] == 7,
+          "pedacinho que foi junto com a rua volta para quem tinha esse meio-fio")
+    # ninguém em volta tinha (era do próprio circuito, que tinha a rua toda): fica com o vizinho dos dois lados
+    d = VM.dono_do_pedacinho([4], [4])
+    check(d[0] == 4 and "dois lados" in d[1], f"0,88 m no meio do meio-fio do vizinho: fica com ele ({d})")
+    check(VM.dono_do_pedacinho([7], [9])[0] is None, "vizinhos diferentes e ninguém tinha: olhar")
+    check(VM.dono_do_pedacinho([7, 9], [7, 9])[0] is None, "dois vizinhos dos dois lados: olhar")
+    check(VM.dono_do_pedacinho([7], [7], dono_antes=9, parte_antes=1.0)[0] == 7,
+          "quem tinha antes não é vizinho: fica com o vizinho dos dois lados")
+    check(VM.dono_do_pedacinho([7], [9], dono_antes=9, parte_antes=0.5)[0] is None,
+          "quem tinha antes tinha só metade: olhar")
+    # o km da sarjeta acompanha o desenho (191: 47,9 m de meio-fio passados à mão, campo com o km de antes)
+    d = VM.km_fora_do_desenho(6.13, 6177.9)
+    check(d is not None and abs(d + 47.9) < 1e-6, f"campo 47,9 m menor que o desenho ({d})")
+    check(VM.km_fora_do_desenho(5.0, 5000.6) is None, "60 cm de diferença: dentro da tolerância de 1 m")
+    check(abs(VM.km_fora_do_desenho(6130.0, 6177.9, fator=0.001) + 47.9) < 1e-6, "campo em metros (fator 0,001)")
+    check(VM.km_fora_do_desenho(None, 10.0) is None, "sem km no campo: o erro é outro (extensao_sarjeta)")
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def test_pontos_apoio(tmp):
     A, B = box(0, 0, 100, 100), box(120, 0, 220, 100)
@@ -584,6 +605,7 @@ if __name__ == "__main__":
     test_cadeia_de_partes()
     test_furo_e_vao()
     test_esquina_do_meio_fio()
+    test_pedacinho_e_km()
     test_perfil()
     test_funcionarios()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")

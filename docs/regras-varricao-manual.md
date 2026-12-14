@@ -172,6 +172,13 @@ edital pede").
     - ninguém ganha parte de polígono, e nenhum circuito passa a ser espalhado;
     - a rua que o usuário passou à mão para um circuito fica nele. A ligação que segura essa rua no resto do circuito também fica, mesmo que isso deixe a conta menos redonda;
     - ponto de início ou fim só muda se perdeu a rota ou o polígono. Vai para a ponta livre mais perto, que não seja a do outro ponto do circuito.
+  - **rebalancear com troca de turno** (pedido "rebalanceie esses circuitos, não tem problema mudar o turno um pouco só não deixe as vias longe"; 4 D1 da mesma área, 2 de dia e 2 de noite):
+    - entre o dia e a noite, só quando o usuário deixa mudar o turno;
+    - passam só ruas encostadas no circuito que recebe; nenhuma rua fica longe;
+    - em cadeia quando um circuito só encosta em outro: o que tem km a menos recebe do único vizinho, e este recebe do próximo. Ex.: o de dia que só encosta no outro de dia recebe dele, e este recebe do de noite;
+    - de preferência, a parte solta de quem dá vai para quem encosta nela: quem dá fica com menos partes;
+    - o aviso de espalhado que aparece só por causa das partes que o circuito já tinha vai para o usuário, com a explicação. Ex.: a fileira de prédios fica inteira num circuito e passa de 800 m de ponta a ponta, e os 2 pedaços soltos já existiam. Rua nova longe, não;
+    - entre circuitos com os mesmos dias, o km/mês não muda. Dizer quantos km de sarjeta mudaram de turno.
 - **Barreiras** (a distância em linha reta não basta):
   - **dura**: via que a dupla não atravessa com segurança; o circuito não cruza. No DF: Eixo Rodoviário (Eixão) e Estrada Parque Polícia Militar;
   - **de uma travessia**: o circuito só passa para o outro lado por ruas de frente a até **200 m**, e pedaço longe do outro lado não vale. No DF: L2, W3 e L4 Sul.
@@ -280,6 +287,7 @@ edital pede").
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
   - quando uma rua troca de circuito, o pedacinho de meio-fio que vai junto e fica no meio do meio-fio de outros (no lado reto do T, ou o começo da rua do vizinho logo depois da esquina, com as duas pontas no meio-fio de outro circuito) volta para o circuito que tinha esse meio-fio. Vale também entre o dia e a noite;
+    - se ninguém em volta tinha esse meio-fio, ele fica com o vizinho dos dois lados (`dono_do_pedacinho`). Isso acontece quando o meio-fio era do próprio circuito, que tinha a rua toda, e a rua passou para o vizinho. Ex.: a avenida dupla passou para o vizinho, e 0,88 m do meio-fio do canteiro, em frente à rua que ficou, sobrou no meio do meio-fio dele;
   - a troca que cai no lado reto de um T (o meio-fio segue reto e muda de circuito no ponto em que a rua de frente chega) vai para a esquina mais perto (`esquina_do_meio_fio`):
     - esquina = ângulo de 40 a 150 graus entre os dois lados, medido com 10 m de cada lado; 160 graus ou mais é linha reta (`troca_em_linha_reta`);
     - o meio-fio que chega ao T é cortado no vértice do meio da curva da esquina. O pedaço entre a esquina e o T volta para o circuito que já tinha o meio-fio daquele lado, juntado à linha dele (sem nó novo);
@@ -493,7 +501,10 @@ edital pede").
 - **Edição ao mesmo tempo com o usuário** (ArcMap):
   - avisar antes de gravar;
   - só gravar sem `*.ed.lock`;
-  - depois, fazer rota, área e pontos acompanharem o que ele editou.
+  - depois, fazer rota, área e pontos acompanharem o que ele editou;
+  - se ele mesmo já fez a rota, o polígono e o ponto acompanharem a sarjeta, o desenho dele fica, depois de conferido nas regras. Só o km acompanha: extensão da sarjeta e km/mês pela geometria, e os relatórios;
+  - o km da sarjeta e o km/mês sempre acompanham o desenho. O meio-fio passado à mão deixa o campo com o km de antes; a conferência avisa (`km_sarjeta_desenho`);
+  - antes de gravar, comparar a principal com o retrato do ensaio. Se ele mexeu nesse meio-tempo, tirar retrato novo e repetir o ensaio em cima do que ele fez.
 - **Prints do usuário:**
   - cor = frequência;
   - tracejado = noturno;
@@ -554,6 +565,12 @@ E estes avisos de polígono:
 | `buraco_outro_turno` | buraco de 0,5 m² ou mais no polígono de um turno, coberto só pelo polígono do outro turno |
 | `furo_vazio` | lugar sem polígono do turno, cercado por um polígono só, pequeno (menos de 1 m²) ou estreito (menos de 20 cm de largura média). O texto diz se é sobra de acerto (menos de 1 mm) ou se pode ser ilha |
 | `vao_entre_vizinhos` | o mesmo entre dois ou mais polígonos do turno, com 2 mm de largura ou mais; o texto diz o vizinho com mais divisa |
+
+E este aviso da quantificação:
+
+| Regra | Aviso |
+|---|---|
+| `km_sarjeta_desenho` | a extensão da sarjeta no campo não bate com o desenho (mais de 1 m de diferença), como quando o meio-fio é passado à mão. O km e o km/mês acompanham o desenho |
 
 O relatório .xlsx da conferência ganha a aba "Fechamento 5x2", com a tabela "Parâmetros usados"
 (valor e origem: edital ou padrão do método). O resultado traz também `varricao_5x2`:

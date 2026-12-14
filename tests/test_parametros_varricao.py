@@ -144,7 +144,7 @@ def test_valores():
 # ------------------------------------------------------------------ regras
 def test_regras():
     import dimensionamento as DM
-    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 20, "REGRAS = regras() com o padrão")
+    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 22, "REGRAS = regras() com o padrão")
     padrao = " ".join(r["descricao"] for r in VM.REGRAS)
     check("o zero da frente não conta" in padrao and "fica em amarelo" in padrao,
           "regra da matrícula na escala nominal (zero da frente; repetida em amarelo)")
@@ -153,6 +153,12 @@ def test_regras():
     check("Vale também entre o dia e a noite." in padrao
           and "volta para quem tinha esse meio-fio" in padrao,
           "cruzamento refeito também entre dia e noite; pedacinho de meio-fio volta para quem tinha")
+    check("se ninguém em volta tinha, fica com o vizinho dos dois lados" in padrao,
+          "pedacinho de meio-fio que ninguém em volta tinha fica com o vizinho dos dois lados")
+    check("só quando o usuário deixa mudar o turno" in padrao and "só ruas encostadas no circuito que recebe" in padrao
+          and "nenhuma rua fica longe" in padrao, "rebalancear entre o dia e a noite só com o usuário deixando")
+    check("o km da sarjeta e o km/mês acompanham o desenho" in padrao and "mais de 1 m" in padrao,
+          "o km acompanha o desenho (aviso acima de 1 m)")
     check("lado reto de um T vai para a esquina mais perto" in padrao
           and "ângulo de 40 a 150 graus, medido com 10 m de cada lado" in padrao
           and "160 graus ou mais é linha reta" in padrao,
@@ -186,7 +192,7 @@ def test_regras():
                 {"dias_trabalho_semana": 6}, {"dias_trabalho_semana": 4},
                 {"tamanho_medio": "simples"}, {"max_avulsos_a3": 2, "turmas_domingo": 4}):
         rr = VM.regras(par)
-        ok = ok and len(rr) == 20 and not any(
+        ok = ok and len(rr) == 22 and not any(
             DM._numero_antes(x["descricao"], "equipes") for x in rr)
     check(ok, "nenhuma combinação escreve '<n> equipes' (o dimensionamento lê esse padrão)")
 

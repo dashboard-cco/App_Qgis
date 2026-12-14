@@ -598,6 +598,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
         lq, nome_q = _camada_quantificacao(gdb)
         qtd = {}
         sarjetas = []
+        km_campo = []      # (fid, código, extensao_sarjeta, geometria): o km acompanha o desenho
         if lq is not None:
             cq = _Gdb.campos(lq)
             lq.ResetReading()
@@ -616,6 +617,11 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                     rel.erro("extensao_sarjeta", "Extensão de Sarjeta vazia ou zero", **ctx)
                 else:
                     km_q[cod] = km_q.get(cod, 0.0) + float(ext)
+                    if g is not None and cod is not None:
+                        km_campo.append((fid, cod, float(ext), g))
+            srs = lq.GetSpatialRef()
+            if srs is not None and srs.IsProjected():
+                _checa_km_da_sarjeta(rel, km_campo, nome_q, metros=srs.GetLinearUnits())
         for cod in poligonos:
             n = qtd.get(cod, 0)
             if n != 1:
@@ -818,6 +824,24 @@ def _dentro(g, pol):
     if buf is None:
         buf = pol["buf"] = pol["geom"].Buffer(TOL_TOPOLOGIA)
     return buf.Contains(g)
+
+
+def _checa_km_da_sarjeta(rel, sarjetas, camada, metros=1.0, tol=VM.KM_DESENHO_TOL_M):
+    """O km da sarjeta no campo (extensao_sarjeta) acompanha o desenho: diferença de mais de 1 m é aviso
+    (varricao_manual.km_fora_do_desenho). Ex.: meio-fio passado à mão no ArcMap, com o km de antes no campo. A unidade
+    do campo (km ou m) sai da mediana (unidade_km); `metros` = metros por unidade do sistema de coordenadas, que tem
+    de ser projetado. sarjetas = [(fid, código, extensão no campo, geometria)]."""
+    fator = VM.unidade_km([e for _, _, e, _ in sarjetas])
+    for fid, cod, ext, g in sarjetas:
+        comp = g.Length() * metros
+        d = VM.km_fora_do_desenho(ext, comp, fator, tol)
+        if d is None:
+            continue
+        km = lambda v: f"{v:.3f} km".replace(".", ",")
+        dif = f"{abs(d):.1f} m".replace(".", ",")
+        rel.aviso("km_sarjeta_desenho", f"Circuito {cod}: a extensão da sarjeta no campo ({km(ext * fator)}) não bate "
+                  f"com o desenho ({km(comp / 1000.0)}; diferença de {dif}). O km e o km/mês acompanham o desenho: "
+                  "recalcular", camada, fid, cod, g)
 
 
 def _checa_sarjeta_dupla(rel, sarjetas, poligonos, camada, minimo=0.05, perto=0.001):

@@ -408,6 +408,25 @@ def test_furos_e_vaos():
     check(all(i["nivel"] == "aviso" for i in rel.itens), "furo e vão são aviso: a ilha de verdade fica")
 
 
+def test_km_da_sarjeta():
+    """O km da sarjeta no campo acompanha o desenho (14/12): mais de 1 m de diferença é aviso km_sarjeta_desenho.
+    O campo pode estar em km (plano atual) ou em metros (plano do edital): a mediana decide."""
+    def L(comp, y=0):
+        return ogr.CreateGeometryFromWkt(f"LINESTRING(0 {y},{comp} {y})")
+    rel = slu._Relatorio()
+    slu._checa_km_da_sarjeta(rel, [(1, 10, 6.13, L(6177.9)), (2, 11, 5.14, L(5140.2, 10)),
+                                   (3, 12, 5.0, L(5000.6, 20))], "st_quantificacao")
+    achados = [(i["regra"], i["codigo_circuito"], i["nivel"]) for i in rel.itens]
+    check(achados == [("km_sarjeta_desenho", 10, "aviso")], f"só o 10 tem o km velho no campo: {achados}")
+    msg = rel.itens[0]["mensagem"] if rel.itens else ""
+    check("6,130 km" in msg and "6,178 km" in msg and "47,9 m" in msg and "acompanham o desenho" in msg,
+          f"mensagem com o campo, o desenho e a diferença: {msg}")
+    rel2 = slu._Relatorio()
+    slu._checa_km_da_sarjeta(rel2, [(1, 10, 6130.0, L(6177.9)), (2, 11, 5140.0, L(5140.2, 10))], "st_quantificacao")
+    check([(i["regra"], i["codigo_circuito"]) for i in rel2.itens] == [("km_sarjeta_desenho", 10)],
+          f"campo em metros: {[i['mensagem'] for i in rel2.itens]}")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
@@ -416,6 +435,7 @@ if __name__ == "__main__":
     test_sobreposicao_dia_noite()
     test_buraco_de_outro_turno()
     test_furos_e_vaos()
+    test_km_da_sarjeta()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)

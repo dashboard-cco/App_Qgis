@@ -57,6 +57,8 @@ FURO_COBRE_ANTES = 0.90           # o resto só fecha se o plano de antes tinha 
 ESQUINA_GRAUS = (40.0, 150.0)     # meio-fio: esquina = ângulo de 40 a 150 graus entre os dois lados…
 RETA_GRAUS = 160.0                # …e linha reta = 160 graus ou mais…
 MEDIR_ANGULO_M = 10.0             # …medidos com 10 m de cada lado do encontro
+PEDACINHO_M = 6.0                 # pedacinho de meio-fio no meio do meio-fio de outros: menos de 6 m
+KM_DESENHO_TOL_M = 1.0            # km da sarjeta no campo x comprimento desenhado: diferença acima de 1 m = aviso
 TURMAS_DOMINGO = 2                # domingo em rodízio em 2 ciclos (1ª e 2ª semana): 1 domingo a cada 2
 #                                   (decisão de 11/12/2026; antes eram 3 turmas)
 # aviso de circuito espalhado (medido nas linhas da rota; scripts circuitos_espalhados.py)
@@ -363,6 +365,11 @@ def regras(par=None):
            f"rua alternada com outro circuito. Pedaço separado do corpo só até "
            f"{T('salto_bloco_m')} m; os {T('isolado_max_m')} m valem só para ligar um bloco que "
            "já é isolado ao circuito mais perto, nunca para completar km.", "validacao", "4"),
+        _r("Varrição manual: rebalancear circuitos passa só ruas encostadas no circuito que recebe, "
+           "em cadeia quando um só encosta no outro (quem dá passa ao vizinho, e este ao próximo); "
+           "nenhuma rua fica longe e ninguém ganha parte de polígono. Entre o dia e a noite, só "
+           "quando o usuário deixa mudar o turno. Entre circuitos com os mesmos dias, o km/mês não "
+           "muda.", "validacao", "4"),
         _r("Varrição manual: barreiras — o circuito não cruza via que a equipe não atravessa com "
            "segurança (no DF, o Eixo Rodoviário e a Estrada Parque Polícia Militar); nas divisas "
            f"de uma travessia (L2, W3, L4 Sul) só passa por ruas de frente a até "
@@ -371,7 +378,7 @@ def regras(par=None):
            "ele acompanha; a troca de circuito na sarjeta só é certa na esquina (meio da rua, fim "
            "de rua e ponta de ilha são erro); balão de retorno num circuito só. Quando uma rua "
            "troca de circuito, o pedacinho do meio-fio da rua de frente que foi junto volta para "
-           "quem tinha esse meio-fio. A troca que cai no lado reto de um T vai para a esquina mais "
+           "quem tinha esse meio-fio; se ninguém em volta tinha, fica com o vizinho dos dois lados. A troca que cai no lado reto de um T vai para a esquina mais "
            f"perto (ângulo de {ESQUINA_GRAUS[0]:.0f} a {ESQUINA_GRAUS[1]:.0f} graus, medido com "
            f"{MEDIR_ANGULO_M:.0f} m de cada lado; {RETA_GRAUS:.0f} graus ou mais é linha reta), e o "
            "meio-fio entre a esquina e o T volta para o circuito que já o tinha.", "validacao", "5"),
@@ -419,6 +426,9 @@ def regras(par=None):
            "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
            f"a até {T('apoio_raio_m')} m, ou para o mais perto. Tamanho médio = {tm}.", "formato",
            "8"),
+        _r(f"Varrição manual: o km da sarjeta e o km/mês acompanham o desenho: quando o meio-fio é "
+           f"editado à mão, o km é recalculado pela geometria, e os relatórios também (diferença de "
+           f"mais de {KM_DESENHO_TOL_M:.0f} m entre o campo e o desenho é aviso).", "validacao", "9"),
         _r("Varrição manual: o plano novo sai de uma cópia inteira do plano original (mantém "
            "domínios, apelidos e tabelas); só as feições que mudam são editadas, com cópia de "
            "segurança antes de cada gravação.", "formato", "9"),
@@ -1040,6 +1050,37 @@ def esquina_do_meio_fio(coords, ponta=-1, medir=MEDIR_ANGULO_M, graus=ESQUINA_GR
         return None
     i, g = melhor
     return (len(cs) - 1 - i if ponta == -1 else i), round(g, 1)
+
+
+def dono_do_pedacinho(vizinhos_ini, vizinhos_fim, dono_antes=None, parte_antes=0.0, fracao=FURO_COBRE_ANTES):
+    """Para quem vai o pedacinho de meio-fio de um circuito (menos de 6 m) que ficou no meio do meio-fio de outros,
+    com as duas pontas encostando na sarjeta de outro circuito, de qualquer turno. Devolve (circuito, motivo) ou
+    (None, motivo).
+      - volta para quem tinha esse meio-fio antes, se é um dos vizinhos e tinha 90% dele ou mais: o pedacinho foi
+        junto com a rua que trocou de circuito (lado reto do T, começo da rua do vizinho depois da esquina);
+      - se ninguém em volta tinha, fica com o vizinho dos dois lados, quando as duas pontas encostam no mesmo e só
+        nele. Regra de 14/12: a avenida dupla passou para o vizinho, e 0,88 m do meio-fio do canteiro, em frente à
+        rua que ficou, sobrou no meio do meio-fio dele;
+      - senão, olhar: o pedacinho fica onde está e vai para o usuário."""
+    ini, fim = set(vizinhos_ini or ()), set(vizinhos_fim or ())
+    if dono_antes is not None and dono_antes in ini | fim and parte_antes >= fracao:
+        return dono_antes, "volta para quem tinha esse meio-fio antes"
+    if len(ini) == 1 and ini == fim:
+        return next(iter(ini)), "fica com o vizinho dos dois lados (ninguém em volta tinha esse meio-fio)"
+    return None, "sem dono claro: olhar"
+
+
+def km_fora_do_desenho(extensao, comprimento_m, fator=1.0, tol=KM_DESENHO_TOL_M):
+    """Diferença em metros entre o km da sarjeta gravado no campo (extensao_sarjeta × fator = km; o fator sai de
+    unidade_km) e o comprimento desenhado, quando passa de `tol`; None quando bate.
+
+    Regra (14/12): o km e o km/mês acompanham o desenho. Quando o usuário passa meio-fio à mão no ArcMap, o campo
+    fica com o km de antes (ex.: 47,9 m de meio-fio passados de um circuito para o outro, e os dois com o km velho).
+    Recalcular pela geometria, o km/mês na mesma proporção, e os relatórios."""
+    if extensao is None or comprimento_m is None:
+        return None
+    d = float(extensao) * fator * 1000.0 - float(comprimento_m)
+    return d if abs(d) > tol else None
 
 
 # ------------------------------------------------------------------ pontos de apoio
