@@ -148,6 +148,9 @@ def test_regras():
     padrao = " ".join(r["descricao"] for r in VM.REGRAS)
     check("o zero da frente não conta" in padrao and "fica em amarelo" in padrao,
           "regra da matrícula na escala nominal (zero da frente; repetida em amarelo)")
+    check("a escala acompanha" in padrao and "a linha sem matrícula fica" in padrao
+          and "não volta das listas antigas com o número velho" in padrao,
+          "lista de funcionários editada: a escala acompanha e o número velho não volta")
     check("duas vezes ao dia" in padrao and "exatamente a mesma nos dois turnos" in padrao
           and "só de dia" in padrao, "regra da área varrida de dia e de noite")
     check("Vale também entre o dia e a noite." in padrao

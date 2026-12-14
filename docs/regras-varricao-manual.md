@@ -435,6 +435,27 @@ edital pede").
   - na escala nominal, apontar as equipes cujo VM tem outras pessoas na lista oficial;
   - o resultado vai numa planilha à parte, uma aba por assunto. A lista de funcionários não muda sem o usuário dizer
     qual número vale.
+- **Lista de funcionários editada pelo usuário: a escala acompanha (decisão de 14/12/2026).** Ele troca ou apaga a
+  matrícula de alguém, ou digita a pessoa de novo no fim com o número certo, sem avisar (`acompanhar_matriculas()`):
+  - cada linha da escala aponta, pelo número que tinha, para uma pessoa da lista de antes; a mesma pessoa é procurada
+    na lista de depois pelo nome (acento, caixa, pontuação e "(FÉRIAS)" não contam);
+  - número trocado → a linha fica com o número novo. A pessoa digitada de novo com outro número, com a linha velha
+    ainda na lista → vale o número que não estava na lista de antes;
+  - número apagado → a linha fica sem matrícula ("falta a matrícula"), com uma nota de quem ficou com o número;
+  - número repetido na lista de antes → decide o VM da linha. Sem VM que decida, ou com homônimos, a linha fica como
+    está e vai para o usuário;
+  - número novo que ainda é de outra pessoa → avisar (a escala também mostra em amarelo, como repetida);
+  - a linha que o usuário já acertou à mão fica como está;
+  - a linha velha da pessoa digitada de novo sai; a nova fica como o usuário digitou, só completada nos campos vazios
+    (turno, VM, monitor e trecho) com os da velha. A lista de origem fica vazia: a linha foi digitada
+    (`linhas_velhas_repetidas()`).
+- **Ao refazer a lista de funcionários** (`quem_entra_das_listas()`, decisão de 14/12/2026): as linhas da aba ficam como
+  estão, inclusive as sem matrícula; das listas (PDFs e planilhas de duplas) entram só as pessoas novas.
+  - quem está na aba com outro número, ou sem número, não volta das listas antigas com o número velho. Lição: a
+    regravação tirava as linhas sem matrícula e trazia de volta os números que o usuário tinha trocado;
+  - o homônimo que só está nas listas também fica de fora. Por isso, quem não volta sai numa lista à parte, para
+    conferir;
+  - linha sem matrícula não acha ninguém pelo número, e duas linhas sem matrícula não são "matrícula repetida".
 - **O que o usuário digitou não se perde (lição de 11/12/2026):** uma regravação trocou pela sugestão matrículas
   digitadas à mão, sem erro nenhum, porque a leitura reconhecia a linha de pessoa pelo começo do texto da fórmula e a
   fórmula tinha mudado. Por isso:

@@ -18,7 +18,9 @@ Aqui ficam:
   - versões das listas de duplas (nomes), o turno da lista contra a planilha de distribuição e
     o tamanho médio do mapa;
   - a matrícula da escala nominal (número, repetidas) e a conferência da lista de funcionários
-    com a lista oficial de equipes (comparar nomes; a mesma pessoa com outro número).
+    com a lista oficial de equipes (comparar nomes; a mesma pessoa com outro número);
+  - a lista de funcionários editada pelo usuário: a escala acompanha o número trocado ou apagado
+    e, ao refazer a lista, as listas antigas não trazem o número velho de volta.
 Só a biblioteca padrão; as funções de geometria aceitam geometrias OGR ou shapely, e a de
 arquivos usa osgeo.ogr (importado só nela)."""
 import difflib
@@ -424,8 +426,11 @@ def regras(par=None):
            "repetida na lista com nomes diferentes, ou fora da lista, fica em amarelo. A lista de "
            "funcionários é conferida com a lista oficial de equipes: a mesma pessoa com outro "
            "número só no mesmo VM (sem VM, só com os números diferentes em um algarismo ou em dois "
-           "vizinhos trocados); nome parecido sozinho não basta. As folgas ficam na própria escala "
-           "nominal, sem abas de folga à parte.",
+           "vizinhos trocados); nome parecido sozinho não basta. Quando o usuário troca ou apaga "
+           "uma matrícula na lista de funcionários, a escala acompanha (número apagado = linha sem "
+           "matrícula, com nota de quem ficou com o número); ao refazer a lista, a linha sem "
+           "matrícula fica e a pessoa não volta das listas antigas com o número velho. As folgas "
+           "ficam na própria escala nominal, sem abas de folga à parte.",
            "formato", "7"),
         _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
            "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
@@ -1477,6 +1482,168 @@ def matriculas_trocadas(oficial, planilha):
                     and not _tem_nome(na_oficial.get(mf), f.get("nome")):
                 pares.append((p, f))
     return pares
+
+
+# Lista de funcionários editada pelo usuário (decisão de 14/12/2026): ele troca ou apaga a
+# matrícula de alguém, ou digita a pessoa de novo no fim com o número certo, sem avisar. A escala
+# acompanha; ao refazer a lista, as listas antigas não trazem o número velho de volta.
+CAMPOS_DA_LINHA_VELHA = ("turno", "vm", "monitor", "trecho")
+
+
+def _numeros_por_nome(lista):
+    """{nome_limpo: {matrículas}}; None = linha sem matrícula."""
+    d = defaultdict(set)
+    for x in lista:
+        k = nome_limpo(x.get("nome"))
+        if k:
+            d[k].add(matricula(x.get("matricula")))
+    return d
+
+
+def _donos(lista, m, menos=""):
+    """Nomes da lista com a matrícula m, tirando a pessoa 'menos' (nome_limpo)."""
+    return [x.get("nome") for x in lista
+            if matricula(x.get("matricula")) == m and nome_limpo(x.get("nome")) != menos]
+
+
+def _pessoa_da_linha(linha, quem):
+    """A pessoa da lista de antes a que a linha da escala se refere: a única com o número ou, com o
+    número repetido, a única do VM da linha. None se não der para saber."""
+    if len(quem) > 1:
+        vm = chave_vm(linha.get("vm"))
+        quem = [x for x in quem if vm and chave_vm(x.get("vm")) == vm]
+    return quem[0] if len(quem) == 1 else None
+
+
+def _ja_acertada(linha, pessoa, donos_novos):
+    """A linha já é de quem ficou com o número: o VM da linha é o desse novo dono (um só) e não o
+    da pessoa de antes."""
+    vm = chave_vm(linha.get("vm"))
+    return bool(vm) and vm != chave_vm(pessoa.get("vm")) and len(donos_novos) == 1 \
+        and chave_vm(donos_novos[0].get("vm")) == vm
+
+
+def _mudanca(linha, de, para, situacao, pessoa, nota):
+    return dict(linha=linha, de=de, para=para, situacao=situacao, pessoa=pessoa, nota=nota)
+
+
+def acompanhar_matriculas(antes, depois, escala):
+    """A escala acompanha a lista de funcionários que o usuário editou (decisão de 14/12/2026).
+
+    antes, depois: a lista antes e depois da edição, [{"matricula", "nome", "vm" (pode faltar)}];
+    escala: as linhas de pessoa da escala, [{"matricula", "vm" (pode faltar), ...}].
+    Cada linha da escala aponta, pelo número, para uma pessoa da lista de antes; a mesma pessoa
+    (nome_limpo: acento, caixa, pontuação e "(FÉRIAS)" não contam) é procurada na lista de depois:
+      - número trocado → a linha fica com o número novo ('trocada');
+      - a pessoa digitada de novo com o número novo, com a linha velha ainda na lista → vale o
+        número que não estava na lista de antes ('trocada');
+      - número apagado (a pessoa ficou sem número) → a linha fica vazia, "falta a matrícula"
+        ('apagada'), com uma nota de quem ficou com o número, se alguém ficou;
+      - número de duas pessoas na lista de antes (repetido) → decide o VM da linha; sem VM que
+        decida, ou com homônimos, a linha fica como está e vai para o usuário ('ambigua');
+      - número igual, ou pessoa que saiu da lista (a escala já avisa) → a linha fica como está;
+      - a linha que o usuário já acertou à mão (o número dela ficou com outra pessoa, do VM da
+        linha) → fica como está.
+    A escala entra com os números que tinha antes da edição da lista. Devolve [{linha, de, para,
+    situacao, pessoa, nota}] só das linhas que mudam ou precisam do usuário. Não muda nada no
+    lugar."""
+    por_numero = _por_matricula(antes)
+    velhos, novos = _numeros_por_nome(antes), _numeros_por_nome(depois)
+
+    def mudou(x):
+        k = nome_limpo(x.get("nome"))
+        return novos.get(k) != velhos.get(k)
+    out = []
+    for linha in escala:
+        m = matricula(linha.get("matricula"))
+        if not isinstance(m, int) or m not in por_numero:
+            continue
+        p = _pessoa_da_linha(linha, por_numero[m])
+        if p is None:
+            if any(mudou(x) for x in por_numero[m]):
+                out.append(_mudanca(linha, m, m, "ambigua", None,
+                                    f"a {m} é de mais de uma pessoa na lista: confira de quem é a linha"))
+            continue
+        k, nome = nome_limpo(p.get("nome")), p.get("nome")
+        if _ja_acertada(linha, p, [x for x in depois if matricula(x.get("matricula")) == m
+                                   and nome_limpo(x.get("nome")) != k]):
+            continue
+        de_antes, de_depois = velhos.get(k, set()), novos.get(k)
+        if not de_depois or de_depois == de_antes:
+            continue
+        ganhou = {n for n in de_depois - de_antes if isinstance(n, int)}
+        if len(de_antes) > 1 or len(ganhou) > 1:
+            out.append(_mudanca(linha, m, m, "ambigua", nome,
+                                f"{nome}: mais de um número na lista; confira qual vale"))
+        elif ganhou:
+            para = ganhou.pop()
+            outros = _donos(depois, para, menos=k)
+            nota = f"a {para} também está com {', '.join(outros)} na lista" if outros else None
+            out.append(_mudanca(linha, m, para, "trocada", nome, nota))
+        elif m not in de_depois and None in de_depois:
+            donos = _donos(depois, m, menos=k)
+            nota = f"{nome}: sem matrícula na lista de funcionários" + (
+                f" (a {m} ficou com {', '.join(donos)})" if donos else "")
+            out.append(_mudanca(linha, m, None, "apagada", nome, nota))
+    return out
+
+
+def linhas_velhas_repetidas(antes, depois, campos=CAMPOS_DA_LINHA_VELHA):
+    """A pessoa digitada de novo com o número novo e a linha velha ainda na lista (decisão de
+    14/12/2026). antes, depois: [{"matricula", "nome", ...}]. Devolve [(linha velha, linha nova,
+    {campo: valor})]: a velha sai (é a mesma pessoa com o número antigo); a nova, que é do
+    usuário, fica como ele digitou e só os campos vazios dela são completados com os da velha.
+    A lista de origem não vem: a linha nova foi digitada, não veio de lista. Com homônimos (dois
+    números para o mesmo nome antes), não se mexe."""
+    velhos = _numeros_por_nome(antes)
+    por_nome = defaultdict(list)
+    for x in depois:
+        if isinstance(matricula(x.get("matricula")), int) and nome_limpo(x.get("nome")):
+            por_nome[nome_limpo(x.get("nome"))].append(x)
+    out = []
+    for k, xs in por_nome.items():
+        de_antes = velhos.get(k, set())
+        velhas = [x for x in xs if matricula(x.get("matricula")) in de_antes]
+        novas = [x for x in xs if matricula(x.get("matricula")) not in de_antes]
+        if len(de_antes) != 1 or len(novas) != 1 or not velhas:
+            continue
+        nova = novas[0]
+        for v in velhas:
+            completa = {c: v.get(c) for c in campos
+                        if not str(nova.get(c) or "").strip() and str(v.get(c) or "").strip()}
+            out.append((v, nova, completa))
+    return out
+
+
+def quem_entra_das_listas(aba, listas):
+    """Ao refazer a lista de funcionários (decisão de 14/12/2026): as linhas da aba ficam como
+    estão, inclusive as sem matrícula (o usuário apagou o número ou ainda não sabe); das listas
+    (PDFs e planilhas de duplas) entram só as pessoas novas. aba, listas: [{"matricula", "nome",
+    ...}]. Não entram:
+      - quem já está na aba com o mesmo número e o mesmo nome (nome_limpo);
+      - o número que já está na aba, se as listas dão um nome só para ele (o nome foi corrigido à
+        mão na aba). Sem número não conta: linha sem matrícula não acha ninguém pelo número;
+      - quem está na aba com outro número ou sem número: o usuário trocou ou apagou o número, e a
+        lista antiga traria o velho de volta. Um homônimo que só está nas listas também fica de
+        fora; por isso esses voltam à parte, para quem cuida da lista conferir.
+    Devolve (entram, nao_voltam): [pessoa da lista], [(pessoa da lista, números dela na aba)]."""
+    tem = {(matricula(x.get("matricula")), nome_limpo(x.get("nome"))) for x in aba}
+    na_aba = {matricula(x.get("matricula")) for x in aba} - {None}
+    nomes_lista = defaultdict(set)
+    for p in listas:
+        nomes_lista[matricula(p.get("matricula"))].add(nome_limpo(p.get("nome")))
+    numeros = _numeros_por_nome(aba)
+    entram, nao_voltam = [], []
+    for p in listas:
+        m, k = matricula(p.get("matricula")), nome_limpo(p.get("nome"))
+        if (m, k) in tem or (m in na_aba and len(nomes_lista[m]) == 1):
+            continue
+        if k and numeros.get(k, set()) - {m}:
+            nao_voltam.append((p, sorted(numeros[k], key=str)))
+            continue
+        entram.append(p)
+        tem.add((m, k))
+    return entram, nao_voltam
 
 
 def _turno(t):

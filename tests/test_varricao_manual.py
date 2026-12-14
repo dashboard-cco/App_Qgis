@@ -474,6 +474,92 @@ def test_funcionarios():
     check(t == [(7310, 5800)], f"no mesmo VM, o nome parecido vira par para conferir ({t})")
 
 
+# ------------------------------------------------------------------ lista de funcionários editada
+def _p(m, nome, vm=None, **extra):
+    return dict(matricula=m, nome=nome, vm=vm, **extra)
+
+
+def test_funcionarios_editados():
+    """Decisão de 14/12/2026: o usuário troca ou apaga matrículas na lista de funcionários, ou
+    digita a pessoa de novo no fim com o número certo; a escala acompanha e as listas antigas não
+    trazem o número velho de volta. Nomes e números inventados."""
+    otavio_velho = _p(5120, "OTAVIO TESTE LIMA", "VM 30", turno="Noturno", monitor="M1",
+                      trecho="Asa X", lista="Lista.pdf")
+    antes = [_p(4410, "LARA TESTE NUNES", "VM 21"), _p(4401, "BEATRIZ TESTE ROCHA", "VM 18"),
+             otavio_velho, _p(5210, "NAIR TESTE COSTA", "VM 40"), _p(6000, "RUI TESTE PAZ", "VM 50"),
+             _p(7100, "ALICE TESTE MOTA", "VM 60"), _p(7100, "IRENE TESTE VAZ", "VM 61"),
+             _p(8100, "CAIO TESTE REIS", "VM 70"), _p(8100, "DARA TESTE SÁ", "VM 71"),
+             _p(9100, "JOSE TESTE SILVA", "VM 80"), _p(9200, "JOSÉ TESTE SILVA", "VM 81"),
+             _p(9900, "ZECA TESTE SAIU", "VM 90"),
+             _p(3030, "TOMAS TESTE TROCA", "VM 91"), _p(3003, "UGO TESTE TROCA", "VM 92"),
+             _p(2020, "PIA TESTE LUZ", "VM 15"), _p(2002, "ELI TESTE LUZ", "VM 16")]
+    otavio_novo = _p(5210, "ÓTAVIO TESTE LIMA", "VM30", turno=None, monitor="", trecho=None)
+    depois = [_p(4401, "LARA TESTE NUNES", "VM 21"),          # trocou (o número era da BEATRIZ)
+              _p(None, "BEATRIZ TESTE ROCHA", "VM 18"),       # apagou
+              otavio_velho, otavio_novo,                       # digitou de novo no fim; a velha ficou
+              _p("", "NAIR TESTE COSTA", "VM 40"),            # apagou (o número foi para o OTAVIO)
+              _p(6000, "RUI TESTE PAZ", "VM 50"),
+              _p(7010, "ALICE TESTE MOTA", "VM 60"), _p(7100, "IRENE TESTE VAZ", "VM 61"),
+              _p(8111, "CAIO TESTE REIS", "VM 70"), _p(8100, "DARA TESTE SÁ", "VM 71"),
+              _p(9300, "JOSE TESTE SILVA", "VM 80"), _p(9200, "JOSÉ TESTE SILVA", "VM 81"),
+              _p(3003, "TOMAS TESTE TROCA", "VM 91"), _p(3030, "UGO TESTE TROCA", "VM 92"),
+              _p(2002, "PIA TESTE LUZ", "VM 15"), _p(2002, "ELI TESTE LUZ", "VM 16")]
+    escala = [dict(pos="E1", matricula=4410, vm="VM 21"), dict(pos="E2", matricula=4401, vm="VM 18"),
+              dict(pos="E3", matricula=5120, vm="VM 30"), dict(pos="E4", matricula="05210", vm="VM 40"),
+              dict(pos="E5", matricula=6000, vm="VM 50"), dict(pos="E6", matricula=7100, vm="VM 60"),
+              dict(pos="E7", matricula=7100, vm="VM 61"), dict(pos="E8", matricula=8100, vm="VM 99"),
+              dict(pos="E9", matricula=9100, vm="VM 80"), dict(pos="E10", matricula=9900, vm="VM 90"),
+              dict(pos="E11", matricula=3030, vm="VM 91"), dict(pos="E12", matricula=3003, vm="VM 92"),
+              dict(pos="E13", matricula=4401, vm="VM 21"),     # o usuário já acertou à mão
+              dict(pos="E14", matricula=1234, vm="VM 1"), dict(pos="E15", matricula=None, vm="VM 2"),
+              dict(pos="E16", matricula=2020, vm="VM 15"), dict(pos="E17", matricula=2002, vm="VM 16")]
+    mud = VM.acompanhar_matriculas(antes, depois, escala)
+    got = {x["linha"]["pos"]: (x["situacao"], x["para"]) for x in mud}
+    esperado = {"E1": ("trocada", 4401), "E2": ("apagada", None), "E3": ("trocada", 5210),
+                "E4": ("apagada", None), "E6": ("trocada", 7010), "E8": ("ambigua", 8100),
+                "E9": ("ambigua", 9100), "E11": ("trocada", 3003), "E12": ("trocada", 3030),
+                "E16": ("trocada", 2002)}
+    check(got == esperado,
+          "a escala acompanha: número trocado, apagado, digitado de novo no fim, repetido decidido "
+          "pelo VM, troca entre duas pessoas; sem VM que decida ou com homônimos vai para o usuário; "
+          f"o igual, quem saiu e a linha já acertada ficam ({got})")
+    nota = {x["linha"]["pos"]: x["nota"] for x in mud}
+    check("a 4401 ficou com LARA TESTE NUNES" in (nota["E2"] or "")
+          and nota["E2"].startswith("BEATRIZ TESTE ROCHA: sem matrícula")
+          and "a 5210 ficou com ÓTAVIO TESTE LIMA" in (nota["E4"] or ""),
+          f"número apagado: a nota diz com quem ficou o número ({nota.get('E2')}; {nota.get('E4')})")
+    check("também está com ELI TESTE LUZ" in (nota["E16"] or "") and nota["E1"] is None,
+          f"número novo que ainda é de outra pessoa: a nota avisa ({nota.get('E16')})")
+    check(all(x["linha"] is escala[int(x["linha"]["pos"][1:]) - 1] for x in mud)
+          and escala[0]["matricula"] == 4410, "devolve as linhas da escala sem mudar nada no lugar")
+
+    velhas = VM.linhas_velhas_repetidas(antes, depois)
+    check(len(velhas) == 1 and velhas[0][0] is otavio_velho and velhas[0][1] is otavio_novo
+          and velhas[0][2] == {"turno": "Noturno", "monitor": "M1", "trecho": "Asa X"},
+          "a pessoa digitada de novo: a linha velha sai e a nova só ganha os campos vazios (o VM "
+          f"como o usuário digitou; a lista de origem não vem) ({velhas})")
+
+    aba = [x for x in depois if x is not otavio_velho] + [_p(1111, "BIA TESTE DIGITADA")]
+    listas = [_p("4410", "LARA TESTE NUNES"), _p("4401", "BEATRIZ TESTE ROCHA"),
+              _p("5120", "OTAVIO TESTE LIMA"), _p("5210", "NAIR TESTE COSTA"),
+              _p("6000", "RUI TESTE PAZ"), _p("7100", "IRENE T. VAZ"), _p("6500", "GABI TESTE NOVA"),
+              _p("", "HUGO TESTE SEM NUMERO"), _p("6111", "RUI TESTE PAZ"), _p("", "BIA TESTE DIGITADA")]
+    entram, nao_voltam = VM.quem_entra_das_listas(aba, listas)
+    e = [x["nome"] for x in entram]
+    n = sorted((p["nome"], [str(m) for m in ms]) for p, ms in nao_voltam)
+    check(e == ["GABI TESTE NOVA", "HUGO TESTE SEM NUMERO"],
+          "ao refazer a lista, das listas entram só as pessoas novas (com ou sem número; a aba tem "
+          f"outras linhas sem número); número apagado e nome corrigido à mão não voltam ({e})")
+    check(n == [("BIA TESTE DIGITADA", ["1111"]), ("LARA TESTE NUNES", ["4401"]),
+                ("OTAVIO TESTE LIMA", ["5210"]), ("RUI TESTE PAZ", ["6000"])],
+          "quem está na aba com outro número não volta com o velho e vai à parte para conferir "
+          f"(o homônimo que só está nas listas também) ({n})")
+    e, _ = VM.quem_entra_das_listas(aba, [_p("", "HUGO TESTE SEM NUMERO")])
+    check([x["nome"] for x in e] == ["HUGO TESTE SEM NUMERO"],
+          "o único sem número das listas entra, mesmo com linhas sem número na aba (sem número não "
+          f"acha linha nenhuma pelo número) ({e})")
+
+
 # ------------------------------------------------------------------ perfil
 def test_perfil():
     from planos import perfil
@@ -681,6 +767,7 @@ if __name__ == "__main__":
     test_pedacinho_e_km()
     test_perfil()
     test_funcionarios()
+    test_funcionarios_editados()
     test_texto_endereco()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
     try:
