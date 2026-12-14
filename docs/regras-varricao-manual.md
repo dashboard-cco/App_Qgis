@@ -292,7 +292,7 @@ edital pede").
     - a rota e o polígono ficam onde estão; o km, o km/mês e os relatórios dos dois circuitos acompanham a sarjeta;
     - a sarjeta passa a ficar longe da rua do próprio circuito. O aviso fica, e a rota e o polígono só passam se o usuário quiser (perguntar antes);
     - avisar se quem recebe passa do teto;
-    - quando o usuário pede depois para arrumar o resto, a rota e o polígono do mesmo lado passam até as mesmas esquinas, só com a sarjeta mantida (o km não muda), e o aviso de sarjeta longe acaba. A rua que segue reta pelo nó, fora do que ele marcou (ex.: o trecho em frente a uma ilha), fica onde está e vira pergunta (`rua_cortada_no_no`).
+    - quando o usuário pede depois para arrumar o resto, a rota e o polígono do mesmo lado passam até as mesmas esquinas, só com a sarjeta mantida (o km não muda), e o aviso de sarjeta longe acaba. A rua que segue reta pelo nó, fora do que ele marcou (ex.: o trecho em frente a uma ilha), fica onde está e vira pergunta (`rua_cortada_no_no`). Se o usuário decidir deixar, fica, e o aviso daquele nó continua.
 - **Sarjeta dividida:**
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
@@ -523,6 +523,16 @@ edital pede").
   - sobreposição do mesmo turno: nenhuma nova que se veja;
   - sobreposição entre turnos (dia x noite, semana x domingo): nenhuma nova. Quando uma parte do polígono passa entre dois circuitos do mesmo turno, a sobreposição dela com o domingo ou com o outro turno vai junto. Não é nova: comparar com os dois circuitos juntos, vizinho por vizinho, e só a soma que sobe (mais de 0,01 m²) é nova (`sobreposicao_nova_entre_turnos`). Ex.: 498 m² de um circuito de domingo sobre quem deu viraram 249 m² sobre cada um dos dois. Na conferência do plugin aparece um `poligono_dia_noite` a mais (o par de quem recebeu), que é o mesmo pedaço;
   - Um acerto de cruzamentos deixou 10 furos de menos de 1 mm dentro de polígonos, que só apareceram na revisão seguinte: a conferência dele não contava furos.
+- **Conferência completa do plano, a pedido ("confere tudo"):** só leitura, num retrato do plano. Conferir é ler: nada é corrigido sem o usuário pedir.
+  - primeiro comparar o retrato com o último estado gravado. O que o usuário desenhou à mão no meio tempo (ex.: polígono redesenhado para acompanhar a sarjeta) vale como decisão dele, e as regras são conferidas em cima desse desenho;
+  - as 4 camadas com os mesmos circuitos: uma sarjeta, um início e um fim por circuito, e rota que varre em todos;
+  - frequência escrita igual aos dias marcados; turno, horário e frequência iguais entre área, sarjeta e pontos;
+  - km do campo igual ao desenho, e km/mês = km × dias × semanas do mês;
+  - rota dentro do próprio polígono; sobreposição que se vê no mesmo turno só nas passarelas; pontos em cima da rota do próprio circuito;
+  - topologia completa do ArcMap numa cópia, antes × depois, também depois de cada gravação que mexe em polígono: a sobreposição entre turnos do polígono mexido volta como erro até a exceção ser marcada de novo;
+  - descritivo, relatórios e totais do quadro iguais à base;
+  - o resultado separa três coisas: erro novo (corrigir), sobra antiga pequena (perguntar) e aviso do desenho (dia × noite, domingo, passarelas, trechos curtos, ponto a 0,5 m da divisa);
+  - divisa desenhada à mão em cima do eixo de uma rua (cada meio-fio num circuito): a rota cai alguns centímetros para fora do próprio polígono e aparece como erro de rota fora. O acerto é na divisa, que passa para o outro lado do eixo; a rota continua no circuito dela.
 - **Gravação por fora do ArcMap não marca área alterada:**
   - a validação da topologia não refaz o que o script mexeu, e a lista de erros do usuário fica velha;
   - depois de gravar, regravar a mesma geometria das feições mudadas numa sessão de edição do ArcGIS: a área fica marcada, e o "Validar" do usuário passa a refazê-la;
