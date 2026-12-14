@@ -286,7 +286,12 @@ edital pede").
 - **O meio-fio acompanha a rua:**
   - a sarjeta fica no circuito da rua que ela acompanha;
   - quando uma rua muda de circuito, todo o meio-fio dela vai junto;
-  - nenhuma sarjeta pode ficar a mais de 30 m das ruas do próprio circuito e 10 m mais perto da rua de outro circuito do mesmo turno.
+  - nenhuma sarjeta pode ficar a mais de 30 m das ruas do próprio circuito e 10 m mais perto da rua de outro circuito do mesmo turno;
+  - quando o pedido é passar **só a sarjeta** (sem a rua):
+    - as duas pontas do pedaço que passa ficam na esquina, nunca no lado reto do meio-fio;
+    - a rota e o polígono ficam onde estão; o km, o km/mês e os relatórios dos dois circuitos acompanham a sarjeta;
+    - a sarjeta passa a ficar longe da rua do próprio circuito. O aviso fica, e a rota e o polígono só passam se o usuário quiser (perguntar antes);
+    - avisar se quem recebe passa do teto.
 - **Sarjeta dividida:**
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
