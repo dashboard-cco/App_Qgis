@@ -173,6 +173,8 @@ def test_regras():
           and "menos de 1 mm de largura sempre entra" in padrao and "em 90% dele" in padrao
           and "vão com menos de 2 mm não se vê e fica" in padrao
           and "nenhum furo ou vão novo" in padrao, "furo vazio e vão entre vizinhos")
+    check("nenhum furo, vão ou sobreposição nova" in padrao and "os dois contam juntos" in padrao,
+          "antes x depois: a sobreposição entre turnos que vai junto com a parte passada não é nova")
     check("teto de 3,30 km" in padrao and "preferível até 3,15" in padrao and "2,88" in padrao
           and "× 4,33" in padrao and "até 30 m" in padrao and "(5x2)" in padrao
           and "÷ 5, arredondado" in padrao and "1 domingo a cada 2" in padrao

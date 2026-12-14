@@ -291,7 +291,8 @@ edital pede").
     - as duas pontas do pedaço que passa ficam na esquina, nunca no lado reto do meio-fio;
     - a rota e o polígono ficam onde estão; o km, o km/mês e os relatórios dos dois circuitos acompanham a sarjeta;
     - a sarjeta passa a ficar longe da rua do próprio circuito. O aviso fica, e a rota e o polígono só passam se o usuário quiser (perguntar antes);
-    - avisar se quem recebe passa do teto.
+    - avisar se quem recebe passa do teto;
+    - quando o usuário pede depois para arrumar o resto, a rota e o polígono do mesmo lado passam até as mesmas esquinas, só com a sarjeta mantida (o km não muda), e o aviso de sarjeta longe acaba. A rua que segue reta pelo nó, fora do que ele marcou (ex.: o trecho em frente a uma ilha), fica onde está e vira pergunta (`rua_cortada_no_no`).
 - **Sarjeta dividida:**
   - a troca de circuito na sarjeta só é certa **na esquina**;
   - meio da rua, fim de rua e ponta de ilha são erro;
@@ -519,7 +520,8 @@ edital pede").
 - **A conferência de cada gravação compara antes e depois, no plano inteiro:**
   - furos vazios e vãos entre vizinhos: nenhum novo, nem os de menos de 1 mm;
   - trocas de circuito do meio-fio em linha reta: nenhuma nova;
-  - sobreposição do mesmo turno: nenhuma nova que se veja.
+  - sobreposição do mesmo turno: nenhuma nova que se veja;
+  - sobreposição entre turnos (dia x noite, semana x domingo): nenhuma nova. Quando uma parte do polígono passa entre dois circuitos do mesmo turno, a sobreposição dela com o domingo ou com o outro turno vai junto. Não é nova: comparar com os dois circuitos juntos, vizinho por vizinho, e só a soma que sobe (mais de 0,01 m²) é nova (`sobreposicao_nova_entre_turnos`). Ex.: 498 m² de um circuito de domingo sobre quem deu viraram 249 m² sobre cada um dos dois. Na conferência do plugin aparece um `poligono_dia_noite` a mais (o par de quem recebeu), que é o mesmo pedaço;
   - Um acerto de cruzamentos deixou 10 furos de menos de 1 mm dentro de polígonos, que só apareceram na revisão seguinte: a conferência dele não contava furos.
 - **Gravação por fora do ArcMap não marca área alterada:**
   - a validação da topologia não refaz o que o script mexeu, e a lista de erros do usuário fica velha;
@@ -570,6 +572,8 @@ edital pede").
   - passar só a sarjeta não muda o endereçamento, que vem da rota;
   - erro de digitação do mapa vai para uma lista de grafia, aplicada ao ler os nomes (ex.: EXIO → EIXO, SOBRADINO → SOBRADINHO, CONJUTO → CONJUNTO). Assim as grafias diferentes da mesma rua se juntam;
   - o texto antigo que fica (onde o mapa não cobre a rota) é corrigido à mão: erro de digitação, ponto no lugar de vírgula ("BLOCOS D, E. F. G"), trecho repetido no fim e minúscula;
+  - onde o mapa não tem lote nem nome de via (ex.: estacionamentos de prédios em fileira, chamados por bloco), o texto vem do que o usuário informa (fotos, placas, "estes são do circuito X"). A posição de cada bloco sai de um mapa aberto (nome do prédio) ou do cadastro de lotes, e cada bloco fica só no texto do circuito cujo polígono o cobre. O que o mapa da rota dá (vias com nome) entra junto;
+  - o endereço do ponto de início e fim cita o lugar onde o ponto está. Quando o texto da área muda de lado ou de bloco, conferir também os pontos do circuito (ex.: o ponto em frente a um bloco do lado sul citava a via do lado norte);
   - o endereço do ponto tirado do lote pode vir com o nome cortado em 50 letras ("... SENHORA DE FAT*") e com espaços repetidos ("SCS   PJ 13"). O nome é completado pelo setor do lote, com a quadra e o conjunto do lote mais perto;
   - o mesmo número com e sem zero ("RUA 07" e "RUA 7") é um número só: fica o com zero. Trecho igual repetido fica, porque pode ser de setores diferentes;
   - a conferência avisa (`texto_endereco`) espaço repetido ou sobrando, crase no lugar do apóstrofo, nome cortado com * e o mesmo número com e sem zero, no endereçamento da área e no endereço do ponto.

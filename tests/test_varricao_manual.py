@@ -339,6 +339,26 @@ def test_pedacinho_e_km():
           "o vizinho com mais divisa, se tem metade da borda ou mais")
 
 
+def test_sobreposicao_entre_turnos():
+    # a parte do polígono passou do 2 para o 1 (mesmo turno), com a sobreposição do 7 (domingo) em cima dela
+    antes = {(2, 7): 498.477, (1, 6): 120.0}
+    depois = {(1, 7): 249.2, (7, 2): 249.269, (1, 6): 120.0}
+    n = VM.sobreposicao_nova_entre_turnos(antes, depois)
+    check(list(n) == [(1, 7)] and n[(1, 7)] == (0.0, 249.2), f"sem dizer quem trocou, o par (1, 7) parece novo ({n})")
+    check(VM.sobreposicao_nova_entre_turnos(antes, depois, grupos=[{1, 2}]) == {},
+          "com o 1 e o 2 juntos: os 498 m² viraram 249 + 249, a soma não subiu")
+    n = VM.sobreposicao_nova_entre_turnos(antes, {**depois, (1, 7): 300.0}, grupos=[{1, 2}])
+    check(list(n) == [("1+2", 7)] and n[("1+2", 7)] == (498.477, 549.269), f"a soma subiu 50,8 m²: nova ({n})")
+    check(VM.sobreposicao_nova_entre_turnos(antes, {**depois, (1, 7): 249.209}, grupos=[{1, 2}]) == {},
+          "subir 1 dm² ou menos na soma é arredondamento")
+    outro = {(1, 7): 249.2, (7, 2): 249.269, (6, 1): 121.0}
+    n = VM.sobreposicao_nova_entre_turnos(antes, outro, grupos=[{1, 2}])
+    check(list(n) == [("1+2", 6)], f"outro vizinho do grupo que cresceu 1 m² (par escrito ao contrário): novo ({n})")
+    check(VM.sobreposicao_nova_entre_turnos({}, {(1, 2): 5.0}, grupos=[{1, 2}]) == {},
+          "par de dois circuitos do mesmo grupo (mesmo turno) não entra")
+    check(VM.sobreposicao_nova_entre_turnos({(3, 4): 10.0}, {(4, 3): 10.0}) == {}, "(3, 4) e (4, 3) são o mesmo par")
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def test_pontos_apoio(tmp):
     A, B = box(0, 0, 100, 100), box(120, 0, 220, 100)
@@ -765,6 +785,7 @@ if __name__ == "__main__":
     test_furo_e_vao()
     test_esquina_do_meio_fio()
     test_pedacinho_e_km()
+    test_sobreposicao_entre_turnos()
     test_perfil()
     test_funcionarios()
     test_funcionarios_editados()

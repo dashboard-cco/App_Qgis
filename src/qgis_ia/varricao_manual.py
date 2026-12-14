@@ -64,6 +64,7 @@ PEDACINHO_M = 6.0                 # pedacinho de meio-fio no meio do meio-fio de
 KM_DESENHO_TOL_M = 1.0            # km da sarjeta no campo x comprimento desenhado: diferença acima de 1 m = aviso
 PARTE_SOLTA_M2 = 50.0             # parte nova do polígono, sem rota, menor que 50 m²: sobra que vai para o vizinho
 PARTE_SOLTA_DIVISA = 0.5          # …o vizinho com mais divisa, se ele tem metade da borda dela ou mais
+SOBREPOSICAO_TOL_M2 = 0.01        # sobreposição entre turnos, antes x depois: subir até 0,01 m² na soma é arredondamento
 TURMAS_DOMINGO = 2                # domingo em rodízio em 2 ciclos (1ª e 2ª semana): 1 domingo a cada 2
 #                                   (decisão de 11/12/2026; antes eram 3 turmas)
 # aviso de circuito espalhado (medido nas linhas da rota; scripts circuitos_espalhados.py)
@@ -441,7 +442,10 @@ def regras(par=None):
            f"mais de {KM_DESENHO_TOL_M:.0f} m entre o campo e o desenho é aviso).", "validacao", "9"),
         _r("Varrição manual: o plano novo sai de uma cópia inteira do plano original (mantém "
            "domínios, apelidos e tabelas); só as feições que mudam são editadas, com cópia de "
-           "segurança antes de cada gravação.", "formato", "9"),
+           "segurança antes de cada gravação. Cada gravação é conferida antes x depois: nenhum "
+           "furo, vão ou sobreposição nova. A sobreposição com o domingo ou com o outro turno que "
+           "vai junto com a parte do polígono passada entre dois circuitos do mesmo turno não é "
+           "nova: os dois contam juntos.", "formato", "9"),
     ]
 
 
@@ -1154,6 +1158,40 @@ def vizinho_da_parte_solta(area, tem_rota, divisas, perimetro, area_max=PARTE_SO
         return None
     c, d = max(divisas.items(), key=lambda kv: kv[1])
     return c if d >= minimo * perimetro else None
+
+
+def sobreposicao_nova_entre_turnos(antes, depois, grupos=(), tol=SOBREPOSICAO_TOL_M2):
+    """Sobreposição entre turnos (dia x noite, semana x domingo) que é nova depois de uma gravação. antes e depois =
+    {(circuito_a, circuito_b): m²}, um par por circuitos de turnos diferentes que se sobrepõem. grupos = [{a, b}, ...]:
+    circuitos do mesmo turno que trocaram parte do polígono entre si. Devolve {(lado, vizinho): (m² antes, m² depois)}
+    só onde a soma subiu mais que `tol`; o lado que é um grupo vem como texto ("a+b").
+
+    Regra (14/12): quando uma parte do polígono passa de um circuito para outro do mesmo turno, a sobreposição que ela
+    tinha com o domingo ou com o outro turno vai junto: o par de quem recebeu com o vizinho aparece, e o de quem deu
+    diminui. Não é sobreposição nova. Compara-se com os circuitos do grupo juntos, vizinho por vizinho; nova é a que
+    sobe na soma. Ex.: 498 m² de um circuito de domingo sobre quem deu viraram 249 m² sobre cada um dos dois."""
+    lado = {}
+    for g in grupos:
+        nome = "+".join(str(c) for c in sorted(g, key=str))
+        for c in g:
+            lado[c] = nome
+
+    def somar(pares):
+        out = {}
+        for (a, b), m2 in pares.items():
+            la, lb = lado.get(a, a), lado.get(b, b)
+            if la == lb:                        # os dois no mesmo grupo: é do mesmo turno, não entra aqui
+                continue
+            if (b in lado) != (a in lado):      # o grupo vem primeiro
+                k = (la, lb) if a in lado else (lb, la)
+            else:                               # senão, em ordem: (a, b) e (b, a) são o mesmo par
+                k = (la, lb) if str(la) <= str(lb) else (lb, la)
+            out[k] = out.get(k, 0.0) + float(m2 or 0.0)
+        return out
+
+    a, d = somar(antes), somar(depois)
+    return {k: (round(a.get(k, 0.0), 3), round(v, 3)) for k, v in sorted(d.items(), key=lambda kv: str(kv[0]))
+            if v - a.get(k, 0.0) > tol}
 
 
 def km_fora_do_desenho(extensao, comprimento_m, fator=1.0, tol=KM_DESENHO_TOL_M):
