@@ -457,6 +457,23 @@ edital pede").
   - o homônimo que só está nas listas também fica de fora. Por isso, quem não volta sai numa lista à parte, para
     conferir;
   - linha sem matrícula não acha ninguém pelo número, e duas linhas sem matrícula não são "matrícula repetida".
+- **O VM da equipe segue a dupla** (`vms_das_equipes()`, decisão de 14/12/2026). Na escala nominal, o VM de cada equipe
+  é fórmula, pela lista de funcionários:
+  - é o VM da 1ª pessoa da equipe que tem VM na lista (vale a 1ª linha da matrícula). RESERVA, matrícula vazia ou fora
+    da lista passam a vez; "VM115" vale como "VM 115". Trocou a matrícula, muda o VM;
+  - VM novo (o usuário pede VMs que ainda não têm dupla) entra na lista como linha de VM novo: 2 linhas por VM, uma vez
+    só. A equipe sem ninguém com VM recebe, de cima para baixo, os VMs novos que nenhuma dupla da escala usa; quando
+    acabam, a equipe fica "sem VM". A linha do VM novo diz para qual equipe ele vai;
+  - quando o usuário resolve um problema (põe a dupla de um VM na escala, acerta um VM na lista), o VM vai com a dupla
+    e as outras equipes se ajustam sozinhas. Os textos que citam o VM ("quem varre", "no lugar do", domingo) pegam o
+    VM da linha da equipe;
+  - o mesmo VM em duas equipes fica em amarelo (a dupla foi separada);
+  - lição: com o VM pelo lugar (sugestão da relação de varredores), havia equipes mostrando o VM de outra dupla e
+    equipes "sem VM" a mais, porque a lista tinha menos VMs que equipes.
+- **Nota à mão na Observação fica** (`observacao_com_notas()`, decisão de 14/12/2026): ao refazer a escala, o texto do
+  gerador é refeito e as linhas que ele não escreve ficam embaixo. Linha que começa como um texto do gerador é dele e é
+  refeita, mesmo que tenha mudado. Por isso todo texto novo do gerador tem de começar como um dos que ele já conhece
+  (senão vira nota na regravação seguinte).
 - **O que o usuário digitou não se perde (lição de 11/12/2026):** uma regravação trocou pela sugestão matrículas
   digitadas à mão, sem erro nenhum, porque a leitura reconhecia a linha de pessoa pelo começo do texto da fórmula e a
   fórmula tinha mudado. Por isso:

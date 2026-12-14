@@ -20,7 +20,9 @@ Aqui ficam:
   - a matrícula da escala nominal (número, repetidas) e a conferência da lista de funcionários
     com a lista oficial de equipes (comparar nomes; a mesma pessoa com outro número);
   - a lista de funcionários editada pelo usuário: a escala acompanha o número trocado ou apagado
-    e, ao refazer a lista, as listas antigas não trazem o número velho de volta.
+    e, ao refazer a lista, as listas antigas não trazem o número velho de volta;
+  - o VM da equipe na escala nominal segue a dupla, os VMs novos vão para as equipes sem VM e a
+    nota à mão na Observação fica quando a escala é refeita.
 Só a biblioteca padrão; as funções de geometria aceitam geometrias OGR ou shapely, e a de
 arquivos usa osgeo.ogr (importado só nela)."""
 import difflib
@@ -28,7 +30,7 @@ import math
 import os
 import re
 import unicodedata
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 # ------------------------------------------------------------------ parâmetros
 VARREDORES_POR_EQUIPE = 2         # a equipe é uma dupla
@@ -430,8 +432,12 @@ def regras(par=None):
            "vizinhos trocados); nome parecido sozinho não basta. Quando o usuário troca ou apaga "
            "uma matrícula na lista de funcionários, a escala acompanha (número apagado = linha sem "
            "matrícula, com nota de quem ficou com o número); ao refazer a lista, a linha sem "
-           "matrícula fica e a pessoa não volta das listas antigas com o número velho. As folgas "
-           "ficam na própria escala nominal, sem abas de folga à parte.",
+           "matrícula fica e a pessoa não volta das listas antigas com o número velho. O VM da "
+           "equipe segue a dupla: é o da 1ª pessoa com VM na lista de funcionários (\"VM115\" = "
+           "\"VM 115\"); equipe sem ninguém com VM recebe, de cima para baixo, um VM novo da lista "
+           "que nenhuma dupla usa, ou fica sem VM; o mesmo VM em duas equipes fica em amarelo. Nota "
+           "à mão na Observação fica quando a escala é refeita. As folgas ficam na própria escala "
+           "nominal, sem abas de folga à parte.",
            "formato", "7"),
         _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
            "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
@@ -1682,6 +1688,57 @@ def quem_entra_das_listas(aba, listas):
         entram.append(p)
         tem.add((m, k))
     return entram, nao_voltam
+
+
+def _vm_da_lista(texto):
+    """VM escrito na lista de funcionários ('VM 45', 'VM045', 'vm 45' → 'VM045'); RESERVA, vazio e
+    número sem "VM" não são VM (None)."""
+    return chave_vm(texto) if "VM" in str(texto or "").upper() else None
+
+
+def vms_das_equipes(equipes, lista):
+    """VM de cada equipe da escala nominal: segue a dupla (decisão de 14/12/2026).
+
+    equipes: [{"equipe", "matriculas": [...]}], na ordem da escala (de cima para baixo);
+    lista: a lista de funcionários, na ordem da aba: [{"matricula", "vm", "vm_novo" (True na linha
+           de VM novo, que entrou sem a dupla)}].
+    - o VM da equipe é o da 1ª pessoa dela que tem VM na lista (vale a 1ª linha da matrícula);
+      RESERVA, matrícula vazia ou fora da lista passam a vez; "VM115" = "VM 115";
+    - equipe sem ninguém com VM recebe, de cima para baixo, os VMs novos que nenhuma dupla da
+      escala usa (cada VM novo uma vez, mesmo escrito em duas linhas); acabaram, fica sem VM;
+    - na planilha é fórmula: quando a dupla de um VM novo chega a uma equipe, o VM vai com ela e
+      as outras equipes sem VM se ajustam sozinhas.
+    Devolve ({equipe: VM ou None}, {VM novo: equipe que recebe}, [VMs que duas equipes têm pela
+    dupla: a dupla foi separada, vai para o amarelo])."""
+    vm_mat = {}
+    for x in lista:
+        m = matricula(x.get("matricula"))
+        if isinstance(m, int):
+            vm_mat.setdefault(m, _vm_da_lista(x.get("vm")))
+    dupla = {}
+    for e in equipes:
+        vms = (vm_mat.get(matricula(m)) for m in e.get("matriculas") or ())
+        dupla[e["equipe"]] = next((v for v in vms if v), None)
+    usados = Counter(v for v in dupla.values() if v)
+    livres = []
+    for x in lista:
+        v = _vm_da_lista(x.get("vm"))
+        if x.get("vm_novo") and v and v not in usados and v not in livres:
+            livres.append(v)
+    vm, recebe = dict(dupla), {}
+    for eq, v in zip([eq for eq, v in dupla.items() if not v], livres):
+        vm[eq], recebe[v] = v, eq
+    return vm, recebe, sorted(v for v, n in usados.items() if n > 1)
+
+
+def observacao_com_notas(gerada, antes, do_gerador):
+    """Observação refeita sem perder a nota à mão (decisão de 14/12/2026): o texto novo do gerador
+    e, embaixo, as linhas que já estavam na célula e que o gerador não escreve. do_gerador: os
+    começos dos textos do gerador (linha que começa assim é dele e é refeita, mesmo que tenha
+    mudado)."""
+    notas = [linha for linha in str(antes or "").split("\n")
+             if linha.strip() and linha != gerada and not linha.startswith(tuple(do_gerador))]
+    return "\n".join(([gerada] if gerada else []) + notas)
 
 
 def _turno(t):

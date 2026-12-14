@@ -151,6 +151,9 @@ def test_regras():
     check("a escala acompanha" in padrao and "a linha sem matrícula fica" in padrao
           and "não volta das listas antigas com o número velho" in padrao,
           "lista de funcionários editada: a escala acompanha e o número velho não volta")
+    check("O VM da equipe segue a dupla" in padrao and "um VM novo da lista que nenhuma dupla usa" in padrao
+          and "Nota à mão na Observação fica" in padrao,
+          "VM da equipe segue a dupla, VMs novos para as equipes sem VM e nota à mão que fica")
     check("duas vezes ao dia" in padrao and "exatamente a mesma nos dois turnos" in padrao
           and "só de dia" in padrao, "regra da área varrida de dia e de noite")
     check("Vale também entre o dia e a noite." in padrao

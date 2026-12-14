@@ -580,6 +580,44 @@ def test_funcionarios_editados():
           f"acha linha nenhuma pelo número) ({e})")
 
 
+def test_vm_das_equipes():
+    """O VM da equipe segue a dupla e os VMs novos vão para as equipes sem VM (decisão de
+    14/12/2026). Matrículas e VMs inventados."""
+    lista = [dict(matricula=1001, vm="VM 10"), dict(matricula=1002, vm="VM 10"),
+             dict(matricula=2001, vm="RESERVA 2"), dict(matricula=2002, vm="VM 20"),
+             dict(matricula=3001, vm="VM115"), dict(matricula=8001, vm="VM 80"), dict(matricula=8002, vm="VM 81"),
+             dict(matricula=5001, vm="VM 902", vm_novo=True),        # a dupla do 902 já chegou
+             dict(matricula=None, vm="VM 900", vm_novo=True), dict(matricula=None, vm="VM 900", vm_novo=True),
+             dict(matricula=None, vm="VM 901", vm_novo=True), dict(matricula=None, vm="VM 902", vm_novo=True),
+             dict(matricula=7001, vm="VM 70"), dict(matricula=7002, vm="VM 70")]
+    equipes = [dict(equipe="EQ-A", matriculas=[1001, 1002]), dict(equipe="EQ-B", matriculas=[2001, 2002]),
+               dict(equipe="EQ-C", matriculas=["03001", None]), dict(equipe="EQ-D", matriculas=[5001, 9999]),
+               dict(equipe="F-1", matriculas=[None, None]), dict(equipe="F-2", matriculas=["-", 4001]),
+               dict(equipe="F-3", matriculas=[None, None]),
+               dict(equipe="EQ-E", matriculas=[7001]), dict(equipe="EQ-F", matriculas=[7002]),
+               dict(equipe="EQ-G", matriculas=[8001, 8002])]
+    vm, recebe, repetidos = VM.vms_das_equipes(equipes, lista)
+    check([vm[e] for e in ("EQ-A", "EQ-B", "EQ-C", "EQ-D", "EQ-G")] == ["VM010", "VM020", "VM115", "VM902", "VM080"],
+          "o VM da equipe é o da 1ª pessoa com VM: RESERVA (mesmo com número) passa a vez, \"VM115\" = "
+          f"\"VM 115\", o zero da frente da matrícula não conta e a dupla do VM novo leva o VM ({vm})")
+    check((vm["F-1"], vm["F-2"], vm["F-3"]) == ("VM900", "VM901", None)
+          and recebe == {"VM900": "F-1", "VM901": "F-2"},
+          "equipes sem VM recebem, de cima para baixo, os VMs novos que nenhuma dupla usa (cada um "
+          f"uma vez); acabaram, sem VM ({vm}; {recebe})")
+    check(repetidos == ["VM070"], f"o mesmo VM em duas equipes (dupla separada) vai para o amarelo ({repetidos})")
+    lista2 = [x for x in lista if x["vm"] != "VM 900"] + [dict(matricula=6001, vm="VM 900")]
+    equipes[6]["matriculas"] = [6001, None]                    # a dupla do 900 entrou na F-3
+    vm2, recebe2, _ = VM.vms_das_equipes(equipes, lista2)
+    check((vm2["F-1"], vm2["F-2"], vm2["F-3"]) == ("VM901", None, "VM900") and recebe2 == {"VM901": "F-1"},
+          f"quando a dupla do VM novo chega a uma equipe, o VM vai com ela e as outras se ajustam ({vm2})")
+    c = VM.observacao_com_notas
+    gerador = ("sugestão:", "o VM varre hoje em")
+    check(c("sugestão: nova", "sugestão: velha\nminha nota", gerador) == "sugestão: nova\nminha nota"
+          and c("", "minha nota", gerador) == "minha nota" and c("", "o VM varre hoje em X", gerador) == ""
+          and c("o VM varre hoje em X", "o VM varre hoje em X", gerador) == "o VM varre hoje em X",
+          "Observação refeita: a nota à mão fica embaixo do texto novo; o texto velho do gerador é refeito")
+
+
 # ------------------------------------------------------------------ perfil
 def test_perfil():
     from planos import perfil
@@ -789,6 +827,7 @@ if __name__ == "__main__":
     test_perfil()
     test_funcionarios()
     test_funcionarios_editados()
+    test_vm_das_equipes()
     test_texto_endereco()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
     try:
