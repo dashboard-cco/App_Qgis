@@ -427,6 +427,46 @@ def test_km_da_sarjeta():
           f"campo em metros: {[i['mensagem'] for i in rel2.itens]}")
 
 
+def test_ruas_cortadas_e_partes_soltas():
+    """Regras de 14/12 na conferência da varrição: a rua que segue reta por um nó de 2 ou 3 ruas e troca de circuito
+    nele (rua_cortada_no_no) e a parte pequena do polígono, separada e sem rota do circuito (parte_solta_sem_rota)."""
+    G = ogr.CreateGeometryFromWkt
+    rel = slu._Relatorio()
+    slu._checa_ruas_cortadas(rel, [(1, G("LINESTRING(-30 0,0 0)")), (2, G("LINESTRING(0 0,30 0)")),
+                                   (2, G("LINESTRING(0 0,0 -30)")), (3, G("LINESTRING(100 0,130 0)")),
+                                   (3, G("LINESTRING(130 0,160 0)"))])
+    achados = [(i["regra"], i["codigo_circuito"], i["x"], i["y"]) for i in rel.itens]
+    check(achados == [("rua_cortada_no_no", 1, 0.0, 0.0)], f"só o T em (0, 0) troca de circuito na reta: {achados}")
+    msg = rel.itens[0]["mensagem"] if rel.itens else ""
+    check("do circuito 1 para o 2" in msg and "esquina" in msg and rel.itens[0]["nivel"] == "aviso", f"mensagem: {msg}")
+
+    def P(wkt, fid):
+        return {"geom": G(wkt), "fid": fid, "turno": "Diurno", "dias": dias(SEG, TER, QUA, QUI, SEX, SAB)}
+    poligonos = {
+        # 1: parte de 2 x 2 m sem rota, com o 2 em volta dela em 3 lados (6 m dos 8 m de borda)
+        1: P("MULTIPOLYGON(((0 0,50 0,50 20,0 20,0 0)),((60 0,62 0,62 2,60 2,60 0)))", 1),
+        2: P("POLYGON((58 0,60 0,60 2,62 2,62 0,80 0,80 20,58 20,58 0))", 2),
+        # 3: a parte pequena tem rota do circuito: fica
+        3: P("MULTIPOLYGON(((100 0,150 0,150 20,100 20,100 0)),((160 0,163 0,163 3,160 3,160 0)))", 3),
+        # 4: parte de 1 m² sem rota e sem vizinho
+        4: P("MULTIPOLYGON(((200 0,250 0,250 20,200 20,200 0)),((260 0,261 0,261 1,260 1,260 0)))", 4),
+        # 5: parte de 80 m² sem rota: não é sobra
+        5: P("MULTIPOLYGON(((300 0,350 0,350 20,300 20,300 0)),((360 0,370 0,370 8,360 8,360 0)))", 5),
+    }
+    linhas = {1: [G("LINESTRING(5 10,45 10)")], 2: [G("LINESTRING(65 10,75 10)")],
+              3: [G("LINESTRING(105 10,145 10)"), G("LINESTRING(160.5 1,162.5 1)")],
+              4: [G("LINESTRING(205 10,245 10)")], 5: [G("LINESTRING(305 10,345 10)")]}
+    rel = slu._Relatorio()
+    slu._checa_partes_soltas(rel, poligonos, linhas)
+    achados = [(i["regra"], i["codigo_circuito"]) for i in rel.itens]
+    check(achados == [("parte_solta_sem_rota", 1), ("parte_solta_sem_rota", 4)],
+          f"as partes pequenas sem rota do 1 e do 4: {achados}")
+    msgs = {i["codigo_circuito"]: i["mensagem"] for i in rel.itens}
+    check("4,00 m²" in msgs.get(1, "") and "vai para o 2" in msgs.get(1, "") and "8,00 m de borda" in msgs.get(1, ""),
+          f"a do 1 vai para o 2, que a cerca: {msgs.get(1)}")
+    check("1,00 m²" in msgs.get(4, "") and "nenhum vizinho" in msgs.get(4, ""), f"a do 4 não tem vizinho: {msgs.get(4)}")
+
+
 if __name__ == "__main__":
     test_nomes_do_anexo()
     test_codigos()
@@ -436,6 +476,7 @@ if __name__ == "__main__":
     test_buraco_de_outro_turno()
     test_furos_e_vaos()
     test_km_da_sarjeta()
+    test_ruas_cortadas_e_partes_soltas()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)

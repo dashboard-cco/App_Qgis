@@ -157,6 +157,9 @@ def test_regras():
           "pedacinho de meio-fio que ninguém em volta tinha fica com o vizinho dos dois lados")
     check("só quando o usuário deixa mudar o turno" in padrao and "só ruas encostadas no circuito que recebe" in padrao
           and "nenhuma rua fica longe" in padrao, "rebalancear entre o dia e a noite só com o usuário deixando")
+    check("A rua que segue reta por um nó fica num circuito só" in padrao
+          and "sobra separada e sem rota vai para o vizinho com mais divisa" in padrao,
+          "rua reta por um nó num circuito só; parte solta sem rota vai para o vizinho")
     check("o km da sarjeta e o km/mês acompanham o desenho" in padrao and "mais de 1 m" in padrao,
           "o km acompanha o desenho (aviso acima de 1 m)")
     check("lado reto de um T vai para a esquina mais perto" in padrao

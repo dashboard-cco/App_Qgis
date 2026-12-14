@@ -57,8 +57,11 @@ FURO_COBRE_ANTES = 0.90           # o resto só fecha se o plano de antes tinha 
 ESQUINA_GRAUS = (40.0, 150.0)     # meio-fio: esquina = ângulo de 40 a 150 graus entre os dois lados…
 RETA_GRAUS = 160.0                # …e linha reta = 160 graus ou mais…
 MEDIR_ANGULO_M = 10.0             # …medidos com 10 m de cada lado do encontro
+MESMA_RUA_M = 1.0                 # braços da rota que saem do nó com o ponto a 10 m a menos de 1 m: a mesma rua
 PEDACINHO_M = 6.0                 # pedacinho de meio-fio no meio do meio-fio de outros: menos de 6 m
 KM_DESENHO_TOL_M = 1.0            # km da sarjeta no campo x comprimento desenhado: diferença acima de 1 m = aviso
+PARTE_SOLTA_M2 = 50.0             # parte nova do polígono, sem rota, menor que 50 m²: sobra que vai para o vizinho
+PARTE_SOLTA_DIVISA = 0.5          # …o vizinho com mais divisa, se ele tem metade da borda dela ou mais
 TURMAS_DOMINGO = 2                # domingo em rodízio em 2 ciclos (1ª e 2ª semana): 1 domingo a cada 2
 #                                   (decisão de 11/12/2026; antes eram 3 turmas)
 # aviso de circuito espalhado (medido nas linhas da rota; scripts circuitos_espalhados.py)
@@ -367,9 +370,10 @@ def regras(par=None):
            "já é isolado ao circuito mais perto, nunca para completar km.", "validacao", "4"),
         _r("Varrição manual: rebalancear circuitos passa só ruas encostadas no circuito que recebe, "
            "em cadeia quando um só encosta no outro (quem dá passa ao vizinho, e este ao próximo); "
-           "nenhuma rua fica longe e ninguém ganha parte de polígono. Entre o dia e a noite, só "
-           "quando o usuário deixa mudar o turno. Entre circuitos com os mesmos dias, o km/mês não "
-           "muda.", "validacao", "4"),
+           "nenhuma rua fica longe e ninguém ganha parte de polígono. A rua que segue reta por um nó "
+           "fica num circuito só: a troca de circuito fica num nó em que as ruas fazem esquina. Entre "
+           "o dia e a noite, só quando o usuário deixa mudar o turno. Entre circuitos com os mesmos "
+           "dias, o km/mês não muda.", "validacao", "4"),
         _r("Varrição manual: barreiras — o circuito não cruza via que a equipe não atravessa com "
            "segurança (no DF, o Eixo Rodoviário e a Estrada Parque Polícia Militar); nas divisas "
            f"de uma travessia (L2, W3, L4 Sul) só passa por ruas de frente a até "
@@ -391,7 +395,8 @@ def regras(par=None):
            "refeito: o eixo de quem passou a seguir vai até o nó, e o de quem passou a perder "
            f"recua até {recuo} m depois do meio-fio, medido na perpendicular (a meia largura da "
            "rua sai da sarjeta paralela, de cada lado do eixo). Vale também entre o dia e a "
-           "noite.", "validacao", "5"),
+           "noite. A parte pequena do polígono que sobra separada e sem rota vai para o vizinho com "
+           "mais divisa.", "validacao", "5"),
         _r(f"Varrição manual: lugar sem polígono do turno, pequeno (menos de {FURO_AREA_M2:.0f} m²) "
            f"ou estreito (menos de {FURO_LARGURA_M * 100:.0f} cm de largura média), é furo (cercado "
            "por um polígono) ou vão (entre vizinhos): o furo com menos de "
@@ -1068,6 +1073,82 @@ def dono_do_pedacinho(vizinhos_ini, vizinhos_fim, dono_antes=None, parte_antes=0
     if len(ini) == 1 and ini == fim:
         return next(iter(ini)), "fica com o vizinho dos dois lados (ninguém em volta tinha esse meio-fio)"
     return None, "sem dono claro: olhar"
+
+
+def rua_cortada_no_no(bracos, medir=MEDIR_ANGULO_M, reta=RETA_GRAUS, junta=MESMA_RUA_M):
+    """Rua que segue reta por um nó e troca de circuito nele. bracos = [(circuito, coords saindo do nó)], só da rota
+    que varre (a via de passagem fica de fora). Devolve [(circuito_a, circuito_b, graus)].
+
+    Regra (14/12): ao passar ruas de um circuito para outro, a rua que segue reta por um nó fica num circuito só; a
+    troca de circuito fica num nó em que as ruas fazem esquina. Senão o meio-fio do lado reto troca de circuito em
+    frente à rua que chega (troca_em_linha_reta), e as pontas da ilha, quando há, também. Ex.: a avenida passou até o
+    nó da rua que desce, e o trecho de 23 m até a próxima rua ficou no circuito de antes; passaram juntos os dois lados
+    da ilha, e a rua de antes passou a terminar na avenida.
+    Como conta:
+      - braços que saem para o mesmo lado (o ponto a `medir` m a menos de `junta` m) são a mesma rua: ex. a rota do dia
+        e a da noite na mesma avenida;
+      - só no nó de 2 ou 3 ruas (no meio da rua ou num T). No cruzamento de 4 ou mais, os dois lados do meio-fio têm
+        esquina, e a troca ali é certa;
+      - corte = um circuito termina no nó de um lado e o outro começa nele do outro lado, seguindo reto. O circuito que
+        segue pelos dois lados (o de domingo, o do outro turno) não conta."""
+    ruas = []                                   # [ponto a `medir` m, {circuitos}]
+    for c, cs in bracos:
+        xy = _xy(cs)
+        if len(xy) < 2:
+            continue
+        p = _ponto_ao_longo(xy, medir)
+        for r in ruas:
+            if math.hypot(r[0][0] - p[0], r[0][1] - p[1]) < junta:
+                r[1].add(c)
+                break
+        else:
+            ruas.append([p, {c}, xy[0]])
+    if len(ruas) not in (2, 3):
+        return []
+    out = set()
+    for i in range(len(ruas)):
+        for j in range(i + 1, len(ruas)):
+            (pa, ca, no), (pb, cb, _) = ruas[i], ruas[j]
+            g = _angulo(no, pa, pb)
+            if g is None or g < reta:
+                continue
+            for a in ca - cb:
+                for b in cb - ca:
+                    out.add((min(a, b), max(a, b), round(g, 1)))
+    return sorted(out)
+
+
+def ruas_cortadas(linhas, medir=MEDIR_ANGULO_M, reta=RETA_GRAUS, junta=MESMA_RUA_M, casas=2):
+    """Todos os nós da rota em que a rua segue reta e troca de circuito (rua_cortada_no_no). linhas = [(circuito,
+    coords)], só a rota que varre. O nó é a ponta das linhas, arredondada a `casas` casas (2 = 1 cm).
+    Devolve [(x, y, circuito_a, circuito_b, graus)]."""
+    nos = {}
+    for c, cs in linhas:
+        xy = _xy(cs)
+        if len(xy) < 2:
+            continue
+        for ponta in (xy, xy[::-1]):
+            nos.setdefault((round(ponta[0][0], casas), round(ponta[0][1], casas)), []).append((c, ponta))
+    out = []
+    for (x, y), bracos in sorted(nos.items()):
+        if len(bracos) < 2:
+            continue
+        for a, b, g in rua_cortada_no_no(bracos, medir, reta, junta):
+            out.append((x, y, a, b, g))
+    return out
+
+
+def vizinho_da_parte_solta(area, tem_rota, divisas, perimetro, area_max=PARTE_SOLTA_M2, minimo=PARTE_SOLTA_DIVISA):
+    """Para quem vai a parte nova do polígono de um circuito, pequena (menos de 50 m²) e sem rota dele: o vizinho com
+    mais divisa, se ele tem pelo menos metade da borda dela. divisas = {circuito: metros de divisa}. None = fica.
+
+    Regra (14/12): depois de passar ruas e refazer os cruzamentos, sobra às vezes um pedaço do polígono de quem deu,
+    separado do resto e sem rota (ex.: 4,31 m² do canteiro em volta do meio-fio que foi para o vizinho). É uma parte
+    nova que ninguém varre: vai para o vizinho que a cerca."""
+    if tem_rota or area >= area_max or not divisas:
+        return None
+    c, d = max(divisas.items(), key=lambda kv: kv[1])
+    return c if d >= minimo * perimetro else None
 
 
 def km_fora_do_desenho(extensao, comprimento_m, fator=1.0, tol=KM_DESENHO_TOL_M):

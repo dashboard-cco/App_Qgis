@@ -176,6 +176,9 @@ edital pede").
     - entre o dia e a noite, só quando o usuário deixa mudar o turno;
     - passam só ruas encostadas no circuito que recebe; nenhuma rua fica longe;
     - em cadeia quando um circuito só encosta em outro: o que tem km a menos recebe do único vizinho, e este recebe do próximo. Ex.: o de dia que só encosta no outro de dia recebe dele, e este recebe do de noite;
+    - a rua que segue reta por um nó fica num circuito só (`rua_cortada_no_no`). A troca de circuito fica num nó em que as ruas fazem esquina. Se a avenida passa só até o nó da rua que desce, o meio-fio do lado reto troca de circuito em frente a ela, e as pontas da ilha também. Passar junto o trecho até a próxima rua (ex.: os dois lados da ilha, 23 m e 25 m); a rua de antes passa a terminar na avenida e recua no cruzamento;
+      - a conferência avisa (`rua_cortada_no_no`) o nó de 2 ou 3 ruas em que um circuito termina e outro começa, seguindo reto (160 graus ou mais, medidos a 10 m). No cruzamento de 4 ruas, não: os dois lados do meio-fio têm esquina. A rota do outro turno ou a de domingo que segue pelos dois lados não conta;
+    - depois de passar, a troca nova no lado reto do meio-fio vai para a esquina mais perto (ex.: o bico entre a rua e o bolsão que passou: 3,8 m até a esquina). A parte pequena do polígono que sobra separada e sem rota vai para o vizinho com mais divisa;
     - de preferência, a parte solta de quem dá vai para quem encosta nela: quem dá fica com menos partes;
     - o aviso de espalhado que aparece só por causa das partes que o circuito já tinha vai para o usuário, com a explicação. Ex.: a fileira de prédios fica inteira num circuito e passa de 800 m de ponta a ponta, e os 2 pedaços soltos já existiam. Rua nova longe, não;
     - entre circuitos com os mesmos dias, o km/mês não muda. Dizer quantos km de sarjeta mudaram de turno.
@@ -214,6 +217,7 @@ edital pede").
       - a conferência avisa (`furo_vazio`, `vao_entre_vizinhos`);
     - se o outro turno tem o mesmo vão no mesmo lugar, entra nos dois, para a área de dia e de noite continuar igual;
     - pedacinho solto de um vizinho dentro do buraco sai do vizinho;
+    - parte nova do polígono, pequena (menos de 50 m²), separada do resto e sem rota do circuito, vai para o vizinho com mais divisa, se ele tem metade da borda dela ou mais (`vizinho_da_parte_solta`). Ex.: 4,31 m² do canteiro em volta do meio-fio que foi para o vizinho, depois de refazer o cruzamento. A conferência avisa (`parte_solta_sem_rota`) toda parte assim, nova ou antiga, com o vizinho que fica com ela;
     - lasquinha solta, sem rota, sai do circuito e vai para o vizinho que encosta nela;
   - o buraco grande que é miolo de quarteirão fica.
 - **A rota (planejado) nunca sai do próprio polígono; a sarjeta (quantificação) pode sair:**

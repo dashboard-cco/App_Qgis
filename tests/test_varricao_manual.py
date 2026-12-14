@@ -309,6 +309,34 @@ def test_pedacinho_e_km():
     check(VM.km_fora_do_desenho(5.0, 5000.6) is None, "60 cm de diferença: dentro da tolerância de 1 m")
     check(abs(VM.km_fora_do_desenho(6130.0, 6177.9, fator=0.001) + 47.9) < 1e-6, "campo em metros (fator 0,001)")
     check(VM.km_fora_do_desenho(None, 10.0) is None, "sem km no campo: o erro é outro (extensao_sarjeta)")
+    # rua que segue reta por um nó fica num circuito só (troca no nó de um T = rua cortada no meio)
+    no = (0.0, 0.0)
+    bracos = [(1, [no, (-23.0, -1.5)]), (2, [no, (18.0, -3.5)]), (2, [no, (2.0, 17.0)])]
+    r = VM.rua_cortada_no_no(bracos)
+    check(len(r) == 1 and r[0][:2] == (1, 2) and r[0][2] >= 160, f"avenida do 1 que segue reta no 2: cortada no nó ({r})")
+    check(VM.rua_cortada_no_no([(2, b) for _, b in bracos]) == [], "avenida inteira no mesmo circuito: não é corte")
+    check(VM.rua_cortada_no_no([(1, [no, (0.0, -20.0)]), (2, [no, (20.0, 0.0)])]) == [], "esquina em L: a troca é certa")
+    cruz = [(1, [no, (-20.0, 0.0)]), (2, [no, (20.0, 0.0)]), (3, [no, (0.0, 20.0)]), (3, [no, (0.0, -20.0)])]
+    check(VM.rua_cortada_no_no(cruz) == [], "cruzamento de 4 ruas: os dois lados têm esquina, a troca é certa")
+    dia_noite = [(1, [no, (-20.0, 0.0)]), (9, [no, (-20.0, 0.3)]), (1, [no, (20.0, 0.0)]), (1, [no, (0.0, -20.0)])]
+    check(VM.rua_cortada_no_no(dia_noite) == [], "a rota do dia segue pelos dois lados: a da noite só termina no nó")
+    domingo = [(1, [no, (-20.0, 0.0)]), (7, [no, (-20.0, 0.2)]), (2, [no, (20.0, 0.0)]), (7, [no, (20.0, 0.2)]),
+               (2, [no, (0.0, -20.0)])]
+    check([r[:2] for r in VM.rua_cortada_no_no(domingo)] == [(1, 2)],
+          "o circuito de domingo que segue pelos dois lados não esconde a troca do 1 para o 2")
+    check([r[:2] for r in VM.rua_cortada_no_no([(5, [no, (-20.0, 0.0)]), (4, [no, (20.0, 1.0)])])] == [(4, 5)],
+          "troca no meio da rua (nó de 2 braços): cortada")
+    linhas = [(1, [(-30.0, 0.0), (0.0, 0.0)]), (2, [(0.0, 0.0), (30.0, 0.0)]), (2, [(0.0, 0.0), (0.0, -30.0)]),
+              (3, [(30.0, 0.0), (30.0, -30.0)]), (6, [(100.0, 0.0), (130.0, 0.0)]), (6, [(130.0, 0.0), (160.0, 0.0)])]
+    rc = VM.ruas_cortadas(linhas)
+    check(len(rc) == 1 and rc[0][:4] == (0.0, 0.0, 1, 2), f"no plano, só o T em (0, 0): {rc}")
+    # parte pequena do polígono que sobra sem rota vai para o vizinho com mais divisa
+    check(VM.vizinho_da_parte_solta(4.31, False, {4: 10.82}, 10.82) == 4, "4,31 m² cercados pelo vizinho: vão para ele")
+    check(VM.vizinho_da_parte_solta(4.31, True, {4: 10.82}, 10.82) is None, "com rota do circuito: fica")
+    check(VM.vizinho_da_parte_solta(80.0, False, {4: 40.0}, 40.0) is None, "parte de 80 m²: não é sobra, fica")
+    check(VM.vizinho_da_parte_solta(3.0, False, {4: 2.0, 5: 3.0}, 6.0) == 5 and
+          VM.vizinho_da_parte_solta(3.0, False, {4: 2.0, 5: 3.0}, 7.0) is None,
+          "o vizinho com mais divisa, se tem metade da borda ou mais")
 
 
 # ------------------------------------------------------------------ pontos de apoio

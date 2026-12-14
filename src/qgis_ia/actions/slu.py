@@ -451,6 +451,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
         cl = _Gdb.campos(llin)
         lmin, lmax = (50, 130) if grupo == "coleta" else (50, 200)
         geoms = []
+        varre = []                                     # rota que varre (sem a via de passagem), para as ruas cortadas
         llin.ResetReading()
         for f in llin:
             fid, g = f.GetFID(), f.GetGeometryRef()
@@ -484,9 +485,14 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                          "(Must Be Inside)", **ctx)
             if cod is not None:
                 linhas_por_circ.setdefault(cod, []).append(g)
+                if desl == 0:
+                    varre.append((cod, g))
             geoms.append((fid, cod, g))
         if topologia_linhas:
             _checa_topologia_linhas(rel, geoms)
+        if grupo == "varricao":
+            _checa_ruas_cortadas(rel, varre)
+            _checa_partes_soltas(rel, poligonos, linhas_por_circ)
     for cod in sorted(precisa_linha - set(linhas_por_circ)):
         rel.erro("circuito_sem_linha", f"Circuito {cod} não tem linhas de rota",
                  "st_circuito_planejado", codigo=cod, geom=poligonos[cod]["geom"])
@@ -1024,6 +1030,87 @@ def _checa_furos_e_vaos(rel, poligonos, area_max=VM.FURO_AREA_M2, largura_max=VM
                           f"média, sem polígono entre os circuitos {dono} e {outros} ({nome_t}): se o plano de antes "
                           f"cobria o lugar, entra no {dono}, que tem mais divisa com ele",
                           "lm_area_circuito_planejado", fid, dono, b)
+
+
+def _partes_xy(g):
+    """Coordenadas (x, y) de cada parte de uma linha OGR (a curva vira segmentos)."""
+    if g is None or g.IsEmpty():
+        return []
+    if g.HasCurveGeometry():
+        g = g.GetLinearGeometry()
+    partes = [g.GetGeometryRef(k) for k in range(g.GetGeometryCount())] if g.GetGeometryCount() else [g]
+    return [[(p[0], p[1]) for p in (parte.GetPoints() or [])] for parte in partes if parte is not None]
+
+
+def _comprimento(g):
+    """Comprimento só das partes de linha (a interseção de uma linha com um polígono pode trazer pontos soltos)."""
+    if g is None or g.IsEmpty():
+        return 0.0
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    if t in (ogr.wkbLineString, ogr.wkbLinearRing):
+        return g.Length()
+    if t in (ogr.wkbMultiLineString, ogr.wkbGeometryCollection):
+        return sum(_comprimento(g.GetGeometryRef(k)) for k in range(g.GetGeometryCount()))
+    return 0.0
+
+
+def _caixa(e):
+    x0, x1, y0, y1 = e
+    return ogr.CreateGeometryFromWkt(f"POLYGON(({x0} {y0},{x1} {y0},{x1} {y1},{x0} {y1},{x0} {y0}))")
+
+
+def _checa_ruas_cortadas(rel, linhas):
+    """Rua que segue reta por um nó de 2 ou 3 ruas e troca de circuito nele (varricao_manual.ruas_cortadas): o
+    meio-fio do lado reto troca de circuito sem esquina. A troca de circuito fica num nó em que as ruas fazem esquina.
+    linhas = [(circuito, geometria)], só a rota que varre (a via de passagem fica de fora)."""
+    xy = [(c, cs) for c, g in linhas for cs in _partes_xy(g)]
+    for x, y, a, b, graus in VM.ruas_cortadas(xy):
+        p = ogr.Geometry(ogr.wkbPoint)
+        p.AddPoint_2D(x, y)
+        rel.aviso("rua_cortada_no_no", f"A rua segue reta pelo nó ({graus:.0f} graus) e troca do circuito {a} para o "
+                  f"{b}: o meio-fio do lado reto troca de circuito sem esquina. A troca fica num nó em que as ruas "
+                  "fazem esquina: passar o trecho até a próxima esquina para um dos dois",
+                  "st_circuito_planejado", None, a, p)
+
+
+def _checa_partes_soltas(rel, poligonos, linhas_por_circ, area_max=VM.PARTE_SOLTA_M2, perto=0.01):
+    """Parte do polígono de um circuito pequena (menos de 50 m²), separada do resto e sem rota dele (nenhuma linha a
+    até `perto` m): ninguém a varre. Vai para o vizinho com mais divisa, se ele tem metade da borda dela ou mais
+    (varricao_manual.vizinho_da_parte_solta). Divisa = a borda da parte a até `perto` m do vizinho, de qualquer turno."""
+    todos = [(cod, p["geom"], p["geom"].GetEnvelope()) for cod, p in poligonos.items()]
+    for cod, p in sorted(poligonos.items()):
+        g = p["geom"]
+        if g.GetGeometryName() != "MULTIPOLYGON" or g.GetGeometryCount() < 2:
+            continue
+        linhas = [(ln, ln.GetEnvelope()) for ln in linhas_por_circ.get(cod, [])]
+        for k in range(g.GetGeometryCount()):
+            parte = g.GetGeometryRef(k)
+            area = parte.GetArea()
+            if area >= area_max:
+                continue
+            e = parte.GetEnvelope()
+            ep = (e[0] - 2 * perto, e[1] + 2 * perto, e[2] - 2 * perto, e[3] + 2 * perto)
+            if any(_envelopes_cruzam(ep, el) and parte.Distance(ln) <= perto for ln, el in linhas):
+                continue
+            borda = ogr.ForceToLineString(parte.GetGeometryRef(0).Clone())
+            perimetro = borda.Length()
+            caixa = _caixa(ep)
+            divisas = {}
+            for c2, g2, e2 in todos:
+                if c2 != cod and _envelopes_cruzam(ep, e2):
+                    perto2 = g2.Intersection(caixa)
+                    d = _comprimento(borda.Intersection(perto2.Buffer(perto))) if not perto2.IsEmpty() else 0.0
+                    if d > 0:
+                        divisas[c2] = d
+            viz = VM.vizinho_da_parte_solta(area, False, divisas, perimetro)
+            if viz is not None:
+                txt = (f"vai para o {viz}, que tem mais divisa com ela ({divisas[viz]:.2f} m de "
+                       f"{perimetro:.2f} m de borda)").replace(".", ",")
+            else:
+                txt = "nenhum vizinho tem metade da borda dela: olhar se é para apagar ou passar"
+            rel.aviso("parte_solta_sem_rota", f"Polígono do circuito {cod} tem uma parte separada de "
+                      f"{_txt_area(area)}, sem rota do circuito (ninguém a varre): {txt}",
+                      "lm_area_circuito_planejado", p.get("fid"), cod, parte)
 
 
 def _checa_buraco_de_outro_turno(rel, poligonos, cobre=0.99, minimo=0.5):
