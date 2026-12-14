@@ -416,6 +416,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                           f"{E.SERVICOS[servico]['nome']}", **ctx)
             end = _val(f, cp, "enderecamento")
             _checa_enderecamento(rel, end, grupo, ts, lote, ctx)
+            if grupo == "varricao":
+                _checa_texto_endereco(rel, end, "Endereçamento", ctx)
             if not _val(f, cp, "local_destinacao") and grupo != "demanda":
                 rel.aviso("destinacao", "Local de Destinação vazio", **ctx)
             if grupo == "coleta" and not _val(f, cp, "local_pesagem"):
@@ -530,6 +532,8 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                 rel.erro("horario", "Horário vazio", **ctx)
             if not _val(f, cpt, "endereco"):
                 rel.aviso("endereco", "Endereço Início/Fim vazio", **ctx)
+            elif grupo == "varricao":
+                _checa_texto_endereco(rel, _val(f, cpt, "endereco"), "Endereço Início/Fim", ctx)
             if g is None or g.IsEmpty():
                 rel.erro("geometria", "Ponto sem geometria", **ctx)
                 continue
@@ -792,6 +796,14 @@ def _checa_enderecamento(rel, end, grupo, ts, lote, ctx):
         if "coleta porta a porta" not in end.lower() or "&" not in end:
             rel.aviso("enderecamento", "Circuito misto: use 'Coleta porta a porta - "
                       "<endereços> & Coleta Contêineres - <códigos>'", **ctx)
+
+
+def _checa_texto_endereco(rel, texto, campo, ctx):
+    """Defeito de forma no texto do endereço (varricao_manual.problemas_texto_endereco): espaço repetido ou sobrando,
+    crase no lugar do apóstrofo, nome cortado com * e o mesmo número com e sem zero."""
+    achou = VM.problemas_texto_endereco(texto)
+    if achou:
+        rel.aviso("texto_endereco", f"{campo}: {'; '.join(achou)}", **ctx)
 
 
 def _checa_filho(rel, cod, ra, poligonos, ctx):

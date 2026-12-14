@@ -624,6 +624,51 @@ def test_sarjeta_dupla(tmp):
     check(conta() == 1, "50 m de sarjeta em dois circuitos do mesmo turno: erro sarjeta_dois_circuitos")
 
 
+def test_texto_endereco():
+    """Defeitos de forma no texto do endereço (14/12)."""
+    p = VM.problemas_texto_endereco
+    check(p("SHCES Q 1; SQN 102, 103, 302; EQS 504/505") == [], "texto limpo: nenhum defeito")
+    check(p("") == [] and p(None) == [], "texto vazio: o aviso é outro (endereco / enderecamento)")
+    check(p("SCS   PJ 13") == ["espaço repetido"], "espaço repetido (endereço do lote)")
+    check(p("ITAPOA I Q 2 CJ A ") == ["espaço no começo ou no fim"], "espaço no fim")
+    check(p("CONDOMÍNIO MESTRE D`ARMAS") == ["crase no lugar do apóstrofo"], "crase no lugar do apóstrofo")
+    check(p("SETOR RESIDENCIAL OESTE VILA NOSSA SENHORA DE FAT*") == ["texto cortado (termina em *)"],
+          "nome cortado com * (endereço do lote cortado em 50 letras)")
+    r = p("RUA 05, 6, 06A, 07, 7, 08; RUA NACIONAL")
+    check(len(r) == 1 and "RUA 07 e 7" in r[0], f"o mesmo número com e sem zero na lista ({r})")
+    r = p("BAIRRO BELA VISTA RUA 1; BAIRRO BELA VISTA RUA 01; BAIRRO BELA VISTA RUA 2")
+    check(len(r) == 1 and "com e sem zero" in r[0], f"o mesmo número com e sem zero em trechos separados ({r})")
+    check(p("RUA 05, 6, 06A, 07, 08") == [], "6 e 06A são números diferentes")
+    check(p("ACAMP DFL PRACA DO ARMAZEM; RUA 1; RUA 2; ACAMP TAMBORIL RUA 1; RUA 2") == [],
+          "trecho igual repetido não é defeito (setores diferentes)")
+
+
+def test_texto_endereco_conferencia(tmp):
+    """A conferência avisa o texto com defeito na área e no ponto (texto_endereco)."""
+    import slu
+    pasta = os.path.join(tmp, "texto")
+    os.makedirs(pasta)
+    gdb = montar_gdb(pasta)
+    avisos = lambda: [i for i in slu.slu_validar_gdb(gdb)["itens"] if i["regra"] == "texto_endereco"]
+    check(avisos() == [], "textos limpos: nenhum aviso texto_endereco")
+    ds = gdal.OpenEx(gdb, gdal.OF_VECTOR | gdal.OF_UPDATE)
+    pol = ds.GetLayerByName("lm_area_circuito_planejado")
+    for f in pol:
+        if f.GetField("codigo_circuito") == 130001:
+            f.SetField("enderecamento", "RUA 05, 07, 7; SHCES Q 1")
+            pol.SetFeature(f)
+    pts = ds.GetLayerByName("st_circuito_inicio_fim")
+    for f in pts:
+        if f.GetField("codigo_circuito") == 130002 and f.GetField("tipo") == 0:
+            f.SetField("endereco", "SCS   PJ 13")
+            pts.SetFeature(f)
+    ds = None
+    a = avisos()
+    check(len(a) == 2, f"um aviso na área e um no ponto ({len(a)})")
+    check(any("Endereçamento" in i.get("mensagem", str(i)) for i in a) and
+          any("Endereço Início/Fim" in i.get("mensagem", str(i)) for i in a), f"campo certo em cada aviso ({a})")
+
+
 if __name__ == "__main__":
     test_contas()
     test_fechamento()
@@ -636,6 +681,7 @@ if __name__ == "__main__":
     test_pedacinho_e_km()
     test_perfil()
     test_funcionarios()
+    test_texto_endereco()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
     try:
         test_pontos_apoio(tmp)
@@ -643,6 +689,7 @@ if __name__ == "__main__":
         test_conferencia(tmp)
         test_rota_dentro(tmp)
         test_sarjeta_dupla(tmp)
+        test_texto_endereco_conferencia(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"{TOTAL[0] - len(FALHAS)} PASS, {len(FALHAS)} FAIL")

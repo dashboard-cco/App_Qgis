@@ -1164,6 +1164,47 @@ def km_fora_do_desenho(extensao, comprimento_m, fator=1.0, tol=KM_DESENHO_TOL_M)
     return d if abs(d) > tol else None
 
 
+_NUMEROS_NO_FIM = re.compile(r"^(.*?\D)\s*(\d+[A-Z]?(?:\s*,\s*\d+[A-Z]?)*)$")
+
+
+def problemas_texto_endereco(texto):
+    """Defeitos de forma no texto do endereçamento da área ou do endereço do ponto (lista vazia = sem defeito).
+
+    Regra (14/12): o endereço de ponto tirado do lote pode vir com o nome cortado ("... SENHORA DE FAT*": o endereço
+    do lote é cortado em 50 letras) e com espaços repetidos ("SCS   PJ 13"); o texto do plano antigo, com crase no
+    lugar do apóstrofo ("D`ARMAS"); e o mapa dá às vezes o mesmo número com e sem zero ("RUA 05, 6, 06A, 07, 7, 08";
+    "BAIRRO BELA VISTA RUA 1; BAIRRO BELA VISTA RUA 01"). O nome cortado é completado pelo setor do lote; dos números
+    fica o com zero. Trecho igual repetido não é defeito: pode ser de setores diferentes
+    ("ACAMP DFL ...; RUA 2; ACAMP TAMBORIL RUA 1; RUA 2")."""
+    t = texto or ""
+    if not t.strip():
+        return []
+    achou = []
+    if t != t.strip():
+        achou.append("espaço no começo ou no fim")
+    if re.search(r"\s{2,}", t.strip()):
+        achou.append("espaço repetido")
+    if "`" in t:
+        achou.append("crase no lugar do apóstrofo")
+    if t.rstrip().endswith("*"):
+        achou.append("texto cortado (termina em *)")
+    visto = {}
+    for parte in t.upper().split(";"):
+        m = _NUMEROS_NO_FIM.match(parte.strip())
+        if not m:
+            continue
+        prefixo = re.sub(r"\s+", " ", m.group(1)).strip()
+        for v in re.split(r"\s*,\s*", m.group(2)):
+            k = (prefixo, v.lstrip("0") or "0")
+            if visto.setdefault(k, v) != v:
+                achou.append(f"o mesmo número com e sem zero ({prefixo} {visto[k]} e {v})")
+                break
+        else:
+            continue
+        break
+    return achou
+
+
 # ------------------------------------------------------------------ pontos de apoio
 def ligar_pontos_apoio(lugares, areas, raio=APOIO_RAIO_M):
     """Liga cada ponto de apoio aos circuitos novos.

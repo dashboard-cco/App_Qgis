@@ -544,7 +544,14 @@ edital pede").
   - no Plano Piloto, só Asa Sul e Asa Norte, divididas pelo Eixo Monumental.
 - **Endereçamento e descritivo:**
   - o endereçamento vem do mapa (lotes e nomes das vias);
-  - o descritivo sai no formato do original.
+  - o descritivo sai no formato do original;
+  - quando uma rua troca de circuito, o endereçamento de quem perdeu e de quem ganhou é refeito pelo mapa, e o descritivo acompanha. A referência é o texto gravado na base: a planilha do descritivo fica igual a ele, em texto, turno e frequência;
+  - passar só a sarjeta não muda o endereçamento, que vem da rota;
+  - erro de digitação do mapa vai para uma lista de grafia, aplicada ao ler os nomes (ex.: EXIO → EIXO, SOBRADINO → SOBRADINHO, CONJUTO → CONJUNTO). Assim as grafias diferentes da mesma rua se juntam;
+  - o texto antigo que fica (onde o mapa não cobre a rota) é corrigido à mão: erro de digitação, ponto no lugar de vírgula ("BLOCOS D, E. F. G"), trecho repetido no fim e minúscula;
+  - o endereço do ponto tirado do lote pode vir com o nome cortado em 50 letras ("... SENHORA DE FAT*") e com espaços repetidos ("SCS   PJ 13"). O nome é completado pelo setor do lote, com a quadra e o conjunto do lote mais perto;
+  - o mesmo número com e sem zero ("RUA 07" e "RUA 7") é um número só: fica o com zero. Trecho igual repetido fica, porque pode ser de setores diferentes;
+  - a conferência avisa (`texto_endereco`) espaço repetido ou sobrando, crase no lugar do apóstrofo, nome cortado com * e o mesmo número com e sem zero, no endereçamento da área e no endereço do ponto.
 
 ## 10. O que a conferência do plugin faz com estas regras
 
@@ -580,6 +587,12 @@ E este aviso da quantificação:
 | Regra | Aviso |
 |---|---|
 | `km_sarjeta_desenho` | a extensão da sarjeta no campo não bate com o desenho (mais de 1 m de diferença), como quando o meio-fio é passado à mão. O km e o km/mês acompanham o desenho |
+
+E este aviso do texto (área e ponto):
+
+| Regra | Aviso |
+|---|---|
+| `texto_endereco` | endereçamento da área ou endereço do ponto com espaço repetido ou sobrando, crase no lugar do apóstrofo, nome cortado com * ou o mesmo número com e sem zero ("RUA 07, 7") |
 
 O relatório .xlsx da conferência ganha a aba "Fechamento 5x2", com a tabela "Parâmetros usados"
 (valor e origem: edital ou padrão do método). O resultado traz também `varricao_5x2`:
