@@ -22,7 +22,10 @@ Aqui ficam:
   - a lista de funcionários editada pelo usuário: a escala acompanha o número trocado ou apagado
     e, ao refazer a lista, as listas antigas não trazem o número velho de volta;
   - o VM da equipe na escala nominal segue a dupla, os VMs novos vão para as equipes sem VM e a
-    nota à mão na Observação fica quando a escala é refeita.
+    nota à mão na Observação fica quando a escala é refeita;
+  - regras de 14 a 21/12/2026: km do domingo × 4,42; linhas da rota de no máximo 70 m, linhas
+    curtas e linha dupla; ponto de início/fim a 1 m da borda; sobreposição do mesmo turno; um
+    ponto de apoio por mapa; modo por área de atuação (KM_AREA); planilha de duplas por dia.
 Só a biblioteca padrão; as funções de geometria aceitam geometrias OGR ou shapely, e a de
 arquivos usa osgeo.ogr (importado só nela)."""
 import difflib
@@ -69,6 +72,37 @@ PARTE_SOLTA_DIVISA = 0.5          # …o vizinho com mais divisa, se ele tem met
 SOBREPOSICAO_TOL_M2 = 0.01        # sobreposição entre turnos, antes x depois: subir até 0,01 m² na soma é arredondamento
 TURMAS_DOMINGO = 2                # domingo em rodízio em 2 ciclos (1ª e 2ª semana): 1 domingo a cada 2
 #                                   (decisão de 11/12/2026; antes eram 3 turmas)
+DOMINGOS_MES = 4.42               # km por mês do domingo = km de cada domingo × 4,42 (decisão de 16/12/2026; era × 4,33)
+LINHA_MAX_M = 70.0                # linha da rota (planejado) com no máximo 70 m, em partes iguais (16/12/2026)
+LINHA_CURTA_M = 5.0               # linha da rota com menos de 5 m: apagar, juntar, ajustar o nó ou deixar
+AJUSTE_NO_M = 1.0                 # linha curta entre duas junções a menos de 1 m: ajusta o nó; a metros, fica
+RECUO_PONTO_MAX_M = 2.0           # ponto perto da borda: a ponta da linha recua com ele até 2 m…
+DISCO_PONTO_M = 1.05              # …mais que isso, a divisa acompanha o ponto (disco de 1,05 m tirado do vizinho)
+APOIO_MAX_M = 300.0               # ponto de apoio: um por circuito, o lugar mais perto da área, a até 300 m
+PONTA_ESQUINA_M = 0.25            # ponta de esquina do meio-fio até 25 cm não conta (sobreposição, devolução de divisa)
+ZONA_DEVOLUCAO_M = 3.0            # divisa devolvida só em volta (3 m) da rota ou do meio-fio do lado errado
+ZONA_PONTA_M = 0.6                # divisa que acompanha a ponta da linha: só 0,6 m em volta do pedaço que está fora
+PARTE_SEM_ROTA_TROCA_M2 = 150.0   # troca de ruas: parte sem rota do próprio circuito (até 150 m²) vai para o mexido vizinho
+PARTE_SARJETA_M = 1.0             # parte solta do polígono: meio-fio do circuito a até 1 m conta como dela
+# duas linhas da rota do mesmo circuito lado a lado na mesma rua (linha dupla, 14/12/2026)
+LINHA_DUPLA = {"distancia_m": 3.5, "graus": 10.0, "lado_a_lado_m": 8.0, "fracao": 0.8,
+               "variacao_m": 1.0, "passo_m": 1.0}
+# planejado gerado do meio-fio (linha do meio da rua, 16/12/2026)
+PLANEJADO_DO_MEIO_FIO = {"passo_m": 1.0, "largura_m": (2.0, 30.0), "meio_fio_max_m": 15.0,
+                         "simplifica_m": 0.3, "buffer_m": 10.0}
+# modo KM_AREA (áreas de atuação; 17 a 21/12/2026)
+AREA_CELULA_M = 2.0               # célula de cada quadra: Voronoi do meio-fio a cada 2 m (a borda é o eixo da rua)
+AREA_TIRA_M = 24.0                # tira mais fina que 24 m encostada em outra área passa para ela…
+AREA_CACO_M2 = 1000.0             # …e caco menor que 1.000 m² também
+AREA_AJUSTE_FOLGA_KM = 0.1        # ao passar quadra para caber no teto, folga de 0,1 km por semana
+AREA_CONTORNO = (0.5, 0.2)        # desenho solto: o contorno leva o pedaço que cobre em 50%; o 2º com 20% reparte
+# corte desenhado pelo usuário entre duas áreas (21/12/2026): a ponta solta da linha é esticada
+# até a divisa (até 60 m); a conferência põe pontos a 40 m de cada lado da linha, a cada 10 m,
+# e pelo menos 95% deles têm de cair na área daquele lado
+AREA_CORTE = {"estica_m": 60.0, "lado_m": 40.0, "passo_m": 10.0, "minimo": 0.95}
+COR_RESERVA_FAZ = "0000FF"        # escala: dia em que o folguista faz um circuito sem par (azul)
+COR_RESERVA = "808080"            # escala: dia livre do folguista, "reserva" (cinza)
+PAPEL_A4 = 9                      # tamanho do papel A4 (xlPaperA4 no Excel; paperSize no openpyxl)
 # aviso de circuito espalhado (medido nas linhas da rota; scripts circuitos_espalhados.py)
 ESPALHADO = {"pedaco_m": 250.0, "andado_m": 400.0, "afastado_m": 60.0, "afastados": 3,
              "espalhados": 3, "espalhados_m": 800.0, "ruim_m": 150.0}
@@ -154,6 +188,15 @@ PARAMETROS = [
        casas=0),
     _p("apoio_raio_m", "Raio do ponto de apoio", APOIO_RAIO_M, "decimal", "metodo", "m",
        "O ponto de apoio vai para todo circuito cuja área fica a até esta distância.", casas=0),
+    _p("apoio_max_m", "Ponto de apoio do mapa: distância máxima", APOIO_MAX_M, "decimal",
+       "metodo", "m", "Um ponto de apoio por mapa: o lugar mais perto da área do circuito, a até "
+       "esta distância; sem lugar assim, o circuito fica sem ponto.", casas=0),
+    _p("domingos_mes", "Domingos por mês", DOMINGOS_MES, "decimal", "metodo", "domingos",
+       "km por mês do domingo = km de cada domingo × domingos por mês (faixas em domingos "
+       "alternados contam metade)."),
+    _p("linha_max_m", "Linha da rota: comprimento máximo do método", LINHA_MAX_M, "decimal",
+       "metodo", "m", "A rota é dividida em partes iguais de no máximo este comprimento (o "
+       "órgão aceita até 200 m na varrição).", casas=0),
     _p("espalhado_pedaco_m", "Espalhado: pedaço longe do resto", ESPALHADO["pedaco_m"],
        "decimal", "metodo", "m", "Aviso quando um pedaço da rota fica mais longe que isso do "
        "resto.", casas=0),
@@ -391,9 +434,18 @@ def regras(par=None):
            f"perto (ângulo de {ESQUINA_GRAUS[0]:.0f} a {ESQUINA_GRAUS[1]:.0f} graus, medido com "
            f"{MEDIR_ANGULO_M:.0f} m de cada lado; {RETA_GRAUS:.0f} graus ou mais é linha reta), e o "
            "meio-fio entre a esquina e o T volta para o circuito que já o tinha.", "validacao", "5"),
-        _r("Varrição manual: pontos de início e fim na ponta de uma linha do próprio circuito, "
-           f"dentro do polígono e a pelo menos {T('ponto_borda_m')} m da borda.", "validacao",
-           "5"),
+        _r("Varrição manual: pontos de início e fim na última ponta de uma linha do próprio "
+           "circuito (nó do circuito aceito), com a coordenada exata da ponta, dentro do polígono e "
+           f"a pelo menos {T('ponto_borda_m')} m da borda. Na divisa, a linha termina no ponto e "
+           f"recua com ele; se o recuo passaria de {RECUO_PONTO_MAX_M:.0f} m, a divisa acompanha o "
+           "ponto. O ponto não vai para outra rua; o que fica sem linha vai para a ponta mais perto "
+           "da rota do próprio circuito.", "validacao", "5"),
+        _r(f"Varrição manual: linha da rota com no máximo {T('linha_max_m')} m, dividida em partes "
+           f"iguais; linha com menos de {LINHA_CURTA_M:.0f} m solta ou que só liga a outro circuito "
+           "sai, a ligada a uma linha do mesmo circuito junta com ela (nunca na ponta que tem ponto "
+           f"de início ou fim), e entre duas junções a menos de {AJUSTE_NO_M:.0f} m o nó é ajustado. "
+           "Duas linhas do mesmo circuito lado a lado na mesma rua viram uma só, interligada.",
+           "validacao", "5"),
         _r("Varrição manual: polígonos sem sobreposição e sem buracos, com a linha de eixo dentro "
            "do próprio polígono; nos cruzamentos, quem segue pelo cruzamento fica com ele (se os "
            "dois seguem, a via mais longa). Quando uma rua troca de circuito, o cruzamento é "
@@ -422,8 +474,9 @@ def regras(par=None):
            f"o domingo da 1ª semana, o Ciclo 2 o da 2ª, e volta; cada equipe varre 1 domingo a cada "
            f"{T('turmas_domingo')}), só com equipes da RA do domingo (sem RAs vizinhas, nem para "
            f"circuito de domingo na RA vizinha); folguistas do domingo = pessoas do domingo ÷ {d}, "
-           "arredondado para cima; faixas varridas em domingos alternados contam metade do km do "
-           "mês.", "dimensionamento", "6"),
+           f"arredondado para cima; km por mês do domingo = km de cada domingo × "
+           f"{T('domingos_mes')}, e as faixas varridas em domingos alternados contam metade.",
+           "dimensionamento", "6"),
         _r("Varrição manual: na escala nominal, a matrícula é número (o zero da frente não conta: "
            "\"0123\" = \"123\") e o nome vem da lista de funcionários pela matrícula; matrícula "
            "repetida na lista com nomes diferentes, ou fora da lista, fica em amarelo. A lista de "
@@ -439,13 +492,29 @@ def regras(par=None):
            "à mão na Observação fica quando a escala é refeita. As folgas ficam na própria escala "
            "nominal, sem abas de folga à parte.",
            "formato", "7"),
-        _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com os pontos de "
-           "apoio do próprio circuito; cada ponto de apoio vai para todo circuito cuja área fica "
-           f"a até {T('apoio_raio_m')} m, ou para o mais perto. Tamanho médio = {tm}.", "formato",
+        _r("Varrição manual: planilha de duplas por dia tirada da escala e igual a ela célula a "
+           "célula, na mesma ordem: uma aba por grupo de RAs, uma tabela por turno, o VM de cada "
+           "dupla (na folga, o de quem varre no lugar), folguistas fora da conta; toda linha com 5 "
+           "dias de trabalho e 2 folgas, e a semana do domingo à parte (Ciclo 1 em cima, Ciclo 2 "
+           "embaixo). Toda aba gerada grava o papel A4.", "formato", "7"),
+        _r("Varrição manual: mapa A4 por circuito (uma página por circuito), com um ponto de apoio "
+           "por circuito: o lugar mais perto da área que aparece no mapa do circuito, a até "
+           f"{T('apoio_max_m')} m (sem lugar assim, fica sem ponto); um lugar pode servir a vários "
+           f"circuitos e o que sobra fica com circuito 0. Tamanho médio = {tm}.", "formato",
            "8"),
         _r(f"Varrição manual: o km da sarjeta e o km/mês acompanham o desenho: quando o meio-fio é "
            f"editado à mão, o km é recalculado pela geometria, e os relatórios também (diferença de "
-           f"mais de {KM_DESENHO_TOL_M:.0f} m entre o campo e o desenho é aviso).", "validacao", "9"),
+           f"mais de {KM_DESENHO_TOL_M:.0f} m entre o campo e o desenho é aviso). O endereçamento "
+           "segue o meio-fio do circuito, não a rota.", "validacao", "9"),
+        _r("Varrição manual, por área de atuação (modo KM_AREA): varredores de cada área = km de "
+           f"sarjeta por semana dentro da área ÷ ({T('media_alvo_km_varredor')} × {d}); o total da "
+           "RA, arredondado ou decidido pelo usuário, é repartido pelos maiores restos, com pelo "
+           f"menos 1 varredor por área e nenhuma acima do teto de {T('teto_km_varredor')} km. A "
+           "divisa entre áreas é o eixo da rua, a quadra vai inteira para uma área e áreas "
+           "vizinhas não deixam vão entre elas. Área acima do teto passa ao vizinho a menor quadra "
+           f"da divisa que basta, com folga de {AREA_AJUSTE_FOLGA_KM:.1f} km por semana; corte "
+           "desenhado pelo usuário vira divisa no eixo da rua mais perto, com a quadra inteira "
+           "para o lado da maior parte.".replace("0.1", "0,1"), "dimensionamento", "11"),
         _r("Varrição manual: o plano novo sai de uma cópia inteira do plano original (mantém "
            "domínios, apelidos e tabelas); só as feições que mudam são editadas, com cópia de "
            "segurança antes de cada gravação. Cada gravação é conferida antes x depois: nenhum "
@@ -531,9 +600,26 @@ def folguistas_domingo(pessoas_domingo, dias_trabalho=DIAS_POR_DUPLA):
     return int(math.ceil(pessoas_domingo / float(dias_trabalho)))
 
 
-def km_mes_domingo(km, alterna=False, semanas=SEMANAS_MES):
-    """Domingo: todo domingo = km × 4,33; faixa em domingos alternados = metade."""
-    return km * semanas / (2.0 if alterna else 1.0)
+def km_mes_domingo(km, alterna=False, domingos=DOMINGOS_MES):
+    """Domingo: km de cada domingo × 4,42 domingos por mês (decisão de 16/12/2026; era × 4,33).
+    Faixa varrida em domingos alternados (as faixas se alternam nos 2 ciclos) conta metade: cada
+    uma × 2,21."""
+    return km * domingos / (2.0 if alterna else 1.0)
+
+
+def km_mes_com_domingo(circuitos, semanas=SEMANAS_MES, domingos=DOMINGOS_MES):
+    """km por mês do plano = segunda a sábado × 4,33 + domingo × 4,42 (16/12/2026). Assim a
+    tabela bate com a soma de KM_Mes + KM_Dom da base.
+    circuitos: [{"km", "dias" (seg..sáb[, dom]), "alterna" (faixa de domingos alternados)}].
+    Devolve {"seg_sab", "domingo", "total"}."""
+    ss = dom = 0.0
+    for c in circuitos:
+        km = float(c.get("km") or 0.0)
+        d = list(c.get("dias") or ())
+        ss += km_mes(km, sum(dias_semana(d)), semanas)
+        if len(d) > 6 and d[6]:
+            dom += km_mes_domingo(km, bool(c.get("alterna")), domingos)
+    return {"seg_sab": ss, "domingo": dom, "total": ss + dom}
 
 
 def ciclo_do_domingo(domingo, ciclos=TURMAS_DOMINGO):
@@ -1778,3 +1864,445 @@ def corrigir_turnos(distribuicao, listas, circuitos):
         out.append(dict(chave=k, de=de, para=para, antes=antes, circuito=novo,
                         livres=len(livres)))
     return out
+
+
+# ------------------------------------------------------------------ regras de 14 a 21/12/2026
+# Rota (planejado): linhas de no máximo 70 m, linhas curtas e linha dupla
+def partes_iguais(comprimento, maximo=LINHA_MAX_M):
+    """Em quantas partes iguais dividir uma linha da rota para nenhuma passar do máximo do
+    método (70 m; decisão de 16/12/2026). Devolve (n, comprimento de cada parte)."""
+    n = max(1, int(math.ceil(comprimento / float(maximo) - 1e-9)))
+    return n, comprimento / n
+
+
+def linha_curta(comprimento, pontas, curta=LINHA_CURTA_M, ajuste=AJUSTE_NO_M):
+    """O que fazer com uma linha da rota com menos de 5 m (decisão de 16/12/2026).
+
+    pontas = as 2 pontas da linha, cada uma um dict:
+      "mesmo": linhas do mesmo circuito que chegam nela; "outro": linhas de outro circuito;
+      "meio": a ponta encosta no meio de outra linha (T); "ponto": tem ponto de início/fim;
+      "vizinha_m": comprimento da linha do mesmo circuito que continua nela (quando é uma só).
+    Devolve None (5 m ou mais) ou {"acao", "motivo"[, "ponta"]}:
+      - solta, sem ligação nenhuma: "apagar";
+      - ligação com outro circuito (uma ponta só encosta em outro circuito): "apagar", junto com
+        a cadeia de linhas curtas;
+      - ligada a uma linha do mesmo circuito: "juntar" com ela, primeiro com a vizinha de 5 m ou
+        mais, e nunca na ponta que tem ponto de início/fim ("ponta" = 0 ou 1);
+      - entre duas junções a menos de 1 m: "ajustar" (as ruas se encontram no mesmo nó);
+      - entre junções a metros, saindo de uma junção com a outra ponta solta ou com a ponta no
+        meio de outra linha: "fica"."""
+    if comprimento >= curta:
+        return None
+    P = [dict(mesmo=int(p.get("mesmo") or 0), outro=int(p.get("outro") or 0),
+              meio=bool(p.get("meio")), ponto=bool(p.get("ponto")),
+              vizinha_m=float(p.get("vizinha_m") or 0.0)) for p in pontas]
+    if any(p["meio"] for p in P):
+        return {"acao": "fica", "motivo": "ponta no meio de outra linha"}
+    if any(p["mesmo"] == 0 and p["outro"] > 0 for p in P):
+        return {"acao": "apagar", "motivo": "liga a outro circuito (apaga com a cadeia)"}
+    if all(p["mesmo"] == 0 and p["outro"] == 0 for p in P):
+        return {"acao": "apagar", "motivo": "solta, sem ligação"}
+    juntas = [i for i, p in enumerate(P) if p["mesmo"] == 1 and not p["ponto"]]
+    if juntas:
+        i = max(juntas, key=lambda k: (P[k]["vizinha_m"] >= curta, P[k]["vizinha_m"], -k))
+        return {"acao": "juntar", "ponta": i, "motivo": "ligada a uma linha do mesmo circuito"}
+    if all(p["mesmo"] >= 2 for p in P):
+        if comprimento < ajuste:
+            return {"acao": "ajustar", "motivo": "entre duas junções a centímetros"}
+        return {"acao": "fica", "motivo": "entre duas junções a metros"}
+    return {"acao": "fica", "motivo": "sai de uma junção ou só junta na ponta do ponto"}
+
+
+def _mais_perto(p, cs):
+    """(distância, t, direção) do ponto p até a linha cs: t = posição ao longo do segmento mais
+    perto (0 ou 1 = na ponta da linha) e direção = (dx, dy) desse segmento."""
+    melhor = None
+    n = len(cs)
+    for i in range(1, n):
+        (ax, ay), (bx, by) = cs[i - 1], cs[i]
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        t = 0.0 if not L2 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
+        d = math.hypot(ax + t * dx - p[0], ay + t * dy - p[1])
+        na_ponta = (i == 1 and t <= 1e-9) or (i == n - 1 and t >= 1 - 1e-9)
+        if melhor is None or d < melhor[0]:
+            melhor = (d, na_ponta, (dx, dy))
+    return melhor
+
+
+def _comprimento_cs(cs):
+    return sum(math.hypot(cs[i][0] - cs[i - 1][0], cs[i][1] - cs[i - 1][1]) for i in range(1, len(cs)))
+
+
+def linha_dupla(a, b, lim=None):
+    """Duas linhas da rota do MESMO circuito lado a lado na mesma rua (decisão de 14/12/2026).
+    No plano de antes cada meio-fio da rua era de um circuito, com a sua linha; quando os dois
+    ficam no mesmo circuito, a rua fica com duas linhas, e o certo é uma só, interligada.
+
+    Critério (LINHA_DUPLA): paralelas (até 10 graus), a até 3,5 m, lado a lado por 8 m ou por
+    80% da menor, com a separação quase constante (até 1 m entre 10% e 90% das amostras, a cada
+    1 m da menor). Só conta a amostra cujo ponto mais perto fica no meio da outra linha (linhas
+    que só se encostam na ponta não são dupla). Não entram duas ruas que se juntam em ângulo
+    fechado nem as duas pistas de rua com canteiro (mais de 3,5 m). Linhas uma em cima da outra
+    são trecho repetido (outra regra).
+    a, b = listas de (x, y). Devolve None ou {"lado_a_lado_m", "separacao_m"}."""
+    lim = dict(LINHA_DUPLA, **(lim or {}))
+    a, b = _xy(a), _xy(b)
+    la, lb = _comprimento_cs(a), _comprimento_cs(b)
+    curta, longa, lc = (a, b, la) if la <= lb else (b, a, lb)
+    if lc <= 0:
+        return None
+    n = max(1, int(lc // lim["passo_m"]))
+    cos_max = math.cos(math.radians(lim["graus"]))
+    ds = []
+    for k in range(n + 1):
+        s = min(lc, k * lim["passo_m"] + (lc - n * lim["passo_m"]) / 2.0)
+        p = _ponto_ao_longo(curta, s)
+        q = _ponto_ao_longo(curta, min(lc, s + 0.5))
+        r = _ponto_ao_longo(curta, max(0.0, s - 0.5))
+        u = (q[0] - r[0], q[1] - r[1])
+        d, na_ponta, v = _mais_perto(p, longa)
+        nu, nv = math.hypot(*u), math.hypot(*v)
+        if na_ponta or not nu or not nv or d > lim["distancia_m"]:
+            continue
+        if abs(u[0] * v[0] + u[1] * v[1]) / (nu * nv) < cos_max:
+            continue
+        ds.append(d)
+    lado = len(ds) * lim["passo_m"]
+    if not ds or (lado < lim["lado_a_lado_m"] and lado < lim["fracao"] * lc):
+        return None
+    ds.sort()
+    p10, p90 = ds[int(0.1 * (len(ds) - 1))], ds[int(round(0.9 * (len(ds) - 1)))]
+    if p90 - p10 > lim["variacao_m"] or ds[len(ds) // 2] < 0.1:
+        return None
+    return {"lado_a_lado_m": lado, "separacao_m": ds[len(ds) // 2]}
+
+
+# Pontos de início e fim
+def afastar_ponto_da_borda(distancia_borda, recuo_m, minimo=PONTO_BORDA_M,
+                           recuo_max=RECUO_PONTO_MAX_M, disco=DISCO_PONTO_M):
+    """Como deixar o ponto de início/fim a 1 m ou mais da borda do polígono (15/12/2026).
+    recuo_m = quanto a ponta da linha teria de recuar, junto com o ponto, para ficar a `minimo`
+    da borda. Devolve None (já está), ("recuar", metros) — a linha termina no ponto, recuada —
+    ou ("disco", raio): a linha corre junto da divisa e o recuo passaria de 2 m, então a divisa
+    acompanha o ponto, com um disco de 1,05 m tirado do vizinho do mesmo turno (sem chegar na
+    rota, no meio-fio nem nos pontos dele)."""
+    if distancia_borda >= minimo - 1e-9:
+        return None
+    if recuo_m <= recuo_max + 1e-9:
+        return ("recuar", recuo_m)
+    return ("disco", disco)
+
+
+def ponta_para_o_ponto(lugar, pontas, minimo=PONTO_BORDA_M, ocupadas=()):
+    """Para onde vai o ponto de início/fim que ficou sem linha (o usuário apagou a rota onde
+    ele estava; 14 e 16/12/2026): a ponta mais perto do lugar de antes, entre as pontas da rota
+    do próprio circuito (nó do circuito aceito) a `minimo` ou mais da borda e que não são a do
+    outro ponto do circuito (`ocupadas`). Vai com a coordenada exata da ponta.
+    pontas = [(x, y, distância da borda)]. None = nenhuma serve."""
+    ocup = {(round(x, 3), round(y, 3)) for x, y in ocupadas}
+    ok = [(math.hypot(x - lugar[0], y - lugar[1]), (x, y)) for x, y, d in pontas
+          if d >= minimo - 1e-9 and (round(x, 3), round(y, 3)) not in ocup]
+    return min(ok)[1] if ok else None
+
+
+def inicio_fim_pelas_pontas(pontas):
+    """Pontos do planejado gerado do meio-fio (16/12/2026): circuito mais comprido de norte a
+    sul, INÍCIO na ponta mais ao norte e FIM na mais ao sul; mais comprido de oeste a leste,
+    INÍCIO a oeste e FIM a leste. pontas = [(x, y)] em coordenadas planas (y cresce para o
+    norte). Devolve (início, fim)."""
+    pontas = _xy(pontas)
+    xs, ys = [p[0] for p in pontas], [p[1] for p in pontas]
+    if max(ys) - min(ys) >= max(xs) - min(xs):
+        return (max(pontas, key=lambda p: (p[1], -p[0])), min(pontas, key=lambda p: (p[1], -p[0])))
+    return (min(pontas, key=lambda p: (p[0], -p[1])), max(pontas, key=lambda p: (p[0], p[1])))
+
+
+# Polígonos: sobreposição do mesmo turno e troca de ruas
+def dono_da_sobreposicao(a, b, ponta=PONTA_ESQUINA_M):
+    """Para quem vai a sobreposição de polígono entre dois circuitos do MESMO turno (14 e
+    15/12/2026). a, b = {"meio_fio_m": metros de meio-fio do circuito dentro da peça, "rota":
+    rota ou ponto do circuito dentro da peça}. A ponta de esquina do meio-fio (até 25 cm) não
+    conta. Devolve:
+      "a"/"b": fica com quem tem meio-fio na peça (sem meio-fio de ninguém, com quem tem rota);
+      "excecao": meio-fio nos dois (o usuário marca a exceção na topologia; o script não decide);
+      "dividir": a rota ou o ponto do outro também está na peça e impede passar tudo: divide no
+                 meio do caminho entre as rotas (a faixa em volta de cada rota e de cada ponto
+                 fica com o dono);
+      None: nenhum dos dois tem meio-fio nem rota na peça (fica com o vizinho pela divisa).
+    Dia x noite e tesourinha (dois níveis) são do desenho e não passam por aqui."""
+    ma, mb = float(a.get("meio_fio_m") or 0) > ponta, float(b.get("meio_fio_m") or 0) > ponta
+    ra, rb = bool(a.get("rota")), bool(b.get("rota"))
+    if ma and mb:
+        return "excecao"
+    if ma:
+        return "dividir" if rb else "a"
+    if mb:
+        return "dividir" if ra else "b"
+    if ra and rb:
+        return "dividir"
+    return "a" if ra else "b" if rb else None
+
+
+def mudou_fora_da_troca(antes, depois, mexidos):
+    """Troca de ruas entre circuitos do mesmo dia, ou circuito novo feito com ruas dos outros
+    (15/12/2026): os circuitos que não estão na troca não mudam em nenhuma camada, nem por fiapo
+    nem por acerto de ponto. antes/depois = {(camada, circuito): assinatura (geometria e
+    campos)}. Devolve os circuitos de fora da troca que mudaram (ordenados)."""
+    mex = set(mexidos)
+    chaves = set(antes) | set(depois)
+    return sorted({c for cam, c in chaves if c not in mex and antes.get((cam, c)) != depois.get((cam, c))},
+                  key=str)
+
+
+# Pontos de apoio dos mapas A4: um por circuito
+def um_ponto_por_circuito(candidatos, dist_max=APOIO_MAX_M):
+    """Ponto de apoio de cada mapa A4 (15/12/2026): cada circuito fica com UM lugar, o mais
+    perto da área dele (dentro da área conta 0 m; no empate, o mais perto da rota), entre os
+    que aparecem no mapa do circuito (dentro do quadro da página, a 5 mm ou mais da beirada) e
+    ficam a até 300 m da área. Sem lugar assim, o circuito fica sem ponto.
+    candidatos = {circuito: [{"lugar", "dist_area", "dist_rota", "no_mapa"}]}.
+    Devolve {circuito: lugar ou None}."""
+    out = {}
+    for c, L in candidatos.items():
+        ok = [x for x in L if x.get("no_mapa", True) and float(x["dist_area"]) <= dist_max + 1e-9]
+        out[c] = min(ok, key=lambda x: (float(x["dist_area"]), float(x.get("dist_rota") or 0.0),
+                                        str(x["lugar"])))["lugar"] if ok else None
+    return out
+
+
+def registros_de_apoio(escolha, registros):
+    """Registros do arquivo de pontos de apoio depois da escolha (15/12/2026). Um lugar pode
+    servir a vários circuitos: usa primeiro os registros que o lugar já tinha (repetidos); se
+    faltar, faz uma cópia (mesma posição e campos). O registro que nenhum circuito usa fica com
+    circuito 0 (não aparece em nenhum mapa); nada é apagado. Os pontos não saem do lugar.
+    escolha = {circuito: lugar ou None}; registros = {lugar: [id do registro, ...]}.
+    Devolve ({id: circuito ou 0}, [(lugar, circuito) de cada cópia nova])."""
+    por_lugar = defaultdict(list)
+    for c in sorted(escolha, key=str):
+        if escolha[c] is not None:
+            por_lugar[escolha[c]].append(c)
+    atrib, copias = {}, []
+    for lugar, ids in registros.items():
+        cs = por_lugar.get(lugar, [])
+        for i, rid in enumerate(ids):
+            atrib[rid] = cs[i] if i < len(cs) else 0
+        copias += [(lugar, c) for c in cs[len(ids):]]
+    for lugar, cs in por_lugar.items():
+        if lugar not in registros:
+            copias += [(lugar, c) for c in cs]
+    return atrib, copias
+
+
+# Modo KM_AREA (áreas de atuação, sem circuitos fixos)
+def varredores_justos(km_semana, media=MEDIA_ALVO_KM_VARREDOR, dias=DIAS_POR_DUPLA):
+    """Quantidade justa de varredores de uma área de atuação: km de sarjeta por semana dentro
+    da área ÷ (média-alvo × dias de trabalho) — no padrão, ÷ (2,88 × 5) (17/12/2026)."""
+    return km_semana / float(media * dias)
+
+
+def repartir_varredores(km_semana, total=None, media=MEDIA_ALVO_KM_VARREDOR,
+                        dias=DIAS_POR_DUPLA, teto=TETO_KM_VARREDOR):
+    """Varredores inteiros de cada área de atuação (modo KM_AREA; 17, 18 e 21/12/2026).
+    km_semana = {área: km de sarjeta por semana dentro do polígono da área}.
+      - a conta de cada área é varredores_justos(); o total da RA é a soma arredondada, ou o
+        total que o usuário decidir (`total`);
+      - o total é repartido pelos maiores restos;
+      - depois, toda área fica com pelo menos 1 varredor e nenhuma acima do teto: a que passa
+        ganha 1, tirado da que fica com menos carga sem passar do teto.
+    Cada área fica entre o mínimo para não passar do teto e a conta arredondada para cima.
+    ValueError se o total não cabe no teto (o texto diz o mínimo): aí o usuário decide passar
+    quadras de uma área para outra ou mudar o total. Devolve {área: varredores}."""
+    conta = {a: varredores_justos(k, media, dias) for a, k in km_semana.items()}
+    if total is None:
+        total = int(math.floor(sum(conta.values()) + 0.5))
+    minimo = {a: max(1, int(math.ceil(k / (teto * dias) - 1e-9))) for a, k in km_semana.items()}
+    if sum(minimo.values()) > total:
+        raise ValueError(f"{total} varredores não cabem no teto de {teto:.2f} km por varredor: o "
+                         f"mínimo é {sum(minimo.values())}".replace(".", ","))
+    n = {a: int(math.floor(c)) for a, c in conta.items()}
+    sobra = total - sum(n.values())
+    ordem = sorted(conta, key=lambda a: (-(conta[a] - n[a]), str(a)))
+    for a in ordem[:max(0, sobra)]:
+        n[a] += 1
+    for a in reversed(ordem[len(ordem) + min(0, sobra):] if sobra < 0 else []):
+        n[a] -= 1
+
+    def carga(a, k):
+        return km_semana[a] / (k * dias) if k > 0 else float("inf")
+    while True:
+        falta = [a for a in n if n[a] < minimo[a]]
+        if not falta:
+            return n
+        a = max(falta, key=lambda x: (carga(x, n[x]), str(x)))
+        doa = [b for b in n if b != a and n[b] - 1 >= minimo[b]]
+        b = min(doa, key=lambda x: (carga(x, n[x] - 1), str(x)))
+        n[b] -= 1
+        n[a] += 1
+
+
+def faixa_de_varredores(km_semana, media=MEDIA_ALVO_KM_VARREDOR, teto=TETO_KM_VARREDOR,
+                        dias=DIAS_POR_DUPLA):
+    """Conferência do modo KM_AREA (21/12/2026): cada área fica entre o mínimo para não passar
+    do teto e a conta arredondada para cima (e com pelo menos 1). Devolve (mínimo, máximo)."""
+    minimo = max(1, int(math.ceil(km_semana / float(teto * dias) - 1e-9)))
+    return minimo, max(minimo, int(math.ceil(varredores_justos(km_semana, media, dias) - 1e-9)))
+
+
+def celula_que_basta(celulas, km_area, varredores, teto=TETO_KM_VARREDOR, dias=DIAS_POR_DUPLA,
+                     folga=AREA_AJUSTE_FOLGA_KM):
+    """Ajuste de uma área de atuação acima do teto (21/12/2026): passa ao vizinho a MENOR célula
+    de quadra da divisa que já basta para a área caber no teto com `varredores`, com folga de
+    0,1 km por semana. celulas = [(id, km por semana da célula)] da divisa com o vizinho.
+    Devolve o id, ou None se a área já cabe; ValueError se nenhuma célula sozinha basta."""
+    passa = km_area - varredores * teto * dias
+    if passa <= 1e-9:
+        return None
+    ok = [(float(k), str(i), i) for i, k in celulas if float(k) >= passa + folga - 1e-9]
+    if not ok:
+        raise ValueError(f"nenhuma quadra da divisa sozinha tira {passa + folga:.2f} km por "
+                         "semana".replace(".", ","))
+    return min(ok)[2]
+
+
+def lado_da_quadra(partes):
+    """Corte desenhado pelo usuário entre duas áreas (21/12/2026): a divisa vai para o eixo da
+    rua mais perto da linha e cada quadra vai INTEIRA para o lado da linha onde está a maior
+    parte dela. partes = {lado: área da quadra daquele lado}. Devolve o lado."""
+    return max(sorted(partes, key=str), key=lambda k: float(partes[k]))
+
+
+def pontos_do_corte(linha, lado_m=None, passo_m=None):
+    """Pontos da conferência de um corte desenhado (21/12/2026): a cada 10 m ao longo da linha,
+    um ponto a 40 m de cada lado (perpendicular). linha = [(x, y)].
+    Devolve [(ponto à esquerda, ponto à direita)] no sentido do desenho."""
+    lado_m = AREA_CORTE["lado_m"] if lado_m is None else lado_m
+    passo_m = AREA_CORTE["passo_m"] if passo_m is None else passo_m
+    cs = _xy(linha)
+    L = _comprimento_cs(cs)
+    out = []
+    for k in range(int(L // passo_m) + 1):
+        s = k * passo_m
+        a, b = _ponto_ao_longo(cs, max(0.0, s - 0.5)), _ponto_ao_longo(cs, min(L, s + 0.5))
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dy)
+        if not n:
+            continue
+        p = _ponto_ao_longo(cs, s)
+        nx, ny = -dy / n * lado_m, dx / n * lado_m
+        out.append(((p[0] + nx, p[1] + ny), (p[0] - nx, p[1] - ny)))
+    return out
+
+
+def corte_confere(acertos, total, minimo=None):
+    """O corte desenhado está certo quando pelo menos 95% dos pontos de pontos_do_corte() caem
+    na área daquele lado. Devolve (confere, fração)."""
+    minimo = AREA_CORTE["minimo"] if minimo is None else minimo
+    f = acertos / float(total) if total else 0.0
+    return f >= minimo - 1e-9, f
+
+
+def equipes_5x2(circuitos, dias_trabalho=DIAS_POR_DUPLA):
+    """Equipes de uma área na 5x2 (18/12/2026): a equipe trabalha 5 dias, então cobre 5 ÷ (dias
+    por semana do circuito) circuitos: 0,83 D1, 1,67 A3, 2,5 A2 ou 5 A1. Equipes = Σ (parte do
+    circuito na área × dias por semana) ÷ 5. circuitos = [(dias por semana, fração na área)]."""
+    return sum(float(d) * float(f) for d, f in circuitos) / float(dias_trabalho)
+
+
+# Escala nominal e planilha de duplas por dia
+def matricula_de_outra_pessoa(digitada, sugerida, nomes):
+    """A Observação escrita para a sugestão sai quando a matrícula digitada é de OUTRA pessoa
+    (14/12/2026). O mesmo nome com outro número (matrícula corrigida), "-" e vazio ficam com a
+    Observação. Vaga sem sugestão (falta gente) preenchida com alguém da lista: outra pessoa.
+    nomes = {matrícula: nome} da lista de funcionários."""
+    m = matricula(digitada)
+    if m is None or not isinstance(m, int):
+        return False
+    s = matricula(sugerida)
+    if m == s:
+        return False
+    tab = {matricula(k): v for k, v in nomes.items()}
+    nd, ns = tab.get(m), tab.get(s) if isinstance(s, int) else None
+    if not nd:
+        return False
+    if not ns:
+        return True
+    return comparar_nomes(nd, ns) not in ("igual", "abreviado")
+
+
+def semana_cinco_e_duas(dias):
+    """Toda linha da escala mostra 5 dias de trabalho e 2 folgas (15/12/2026). dias = os 7
+    textos de segunda a domingo; folga = texto que começa com "folga" (o dia livre do folguista,
+    "reserva", é dia de trabalho). Devolve (dias de trabalho, folgas)."""
+    t = [str(x or "").strip().lower() for x in dias]
+    folgas = sum(1 for x in t if x.startswith("folga"))
+    return sum(1 for x in t if x and not x.startswith("folga")), folgas
+
+
+def texto_dia_folguista(tipo=None, circuito=None):
+    """Dia do folguista na escala (16/12/2026): quando faz um circuito sem par, "faz o <tipo>
+    <circuito> (reserva)", em azul; o dia livre é "reserva", em cinza. Devolve (texto, cor)."""
+    if circuito is None:
+        return "reserva", COR_RESERVA
+    return f"faz o {tipo} {circuito} (reserva)" if tipo else f"faz o {circuito} (reserva)", COR_RESERVA_FAZ
+
+
+def blocos_semana_domingo(duplas):
+    """Tabela da semana do domingo (15/12/2026): o Ciclo 1 em cima e o Ciclo 2 embaixo, cada um
+    aberto por uma faixa com o número de duplas; em cada ciclo, a ordem da parte do domingo da
+    aba nominal. Na tabela da semana normal, a folga do domingo dessas duplas é só "folga": o
+    ciclo aparece só aqui. duplas = [{"ciclo", "ordem", ...}] → [(faixa, [duplas])]."""
+    out = []
+    for c in sorted({d["ciclo"] for d in duplas}):
+        L = sorted((d for d in duplas if d["ciclo"] == c), key=lambda d: d["ordem"])
+        out.append((f"Ciclo {c}: {len(L)} dupla{'s' if len(L) != 1 else ''}", L))
+    return out
+
+
+def duplas_por_dia(equipes):
+    """Relatório de duplas efetivas por dia (15/12/2026): de segunda a domingo, quantas duplas
+    varrem, sem os folguistas. equipes = [{"dias": 7 valores (1 = varre), "folguista"}].
+    Devolve a lista das 7 contagens."""
+    out = [0] * 7
+    for e in equipes:
+        if e.get("folguista"):
+            continue
+        for i, v in enumerate(list(e.get("dias") or ())[:7]):
+            out[i] += 1 if v else 0
+    return out
+
+
+def abas_que_saem(antes, depois):
+    """Regravação da planilha de duplas por dia (15/12/2026): as abas seguem os grupos de RAs
+    que o usuário escolhe, e uma aba só sai se as RAs dela continuam em outra aba.
+    antes/depois = {aba: [RAs]}. Devolve (abas que saem, RAs que ficariam sem aba)."""
+    novas = {ra for ras in depois.values() for ra in ras}
+    saem = sorted((a for a in antes if a not in depois), key=str)
+    perdidas = sorted({ra for a in saem for ra in antes[a] if ra not in novas}, key=str)
+    return [a for a in saem if not set(antes[a]) - novas], perdidas
+
+
+def faltam_nas_abas(abas, ras=(), circuitos=(), duplas=()):
+    """Conferência da planilha de duplas por dia do contrato inteiro (15/12/2026): todas as RAs
+    da escala, todos os circuitos da base e todas as duplas do rodízio do domingo estão em
+    alguma aba. abas = {aba: {"ras", "circuitos", "duplas"}}. Devolve o que falta."""
+    tem = {k: {x for a in abas.values() for x in a.get(k) or ()} for k in ("ras", "circuitos", "duplas")}
+    return {"ras": sorted(set(ras) - tem["ras"], key=str),
+            "circuitos": sorted(set(circuitos) - tem["circuitos"], key=str),
+            "duplas": sorted(set(duplas) - tem["duplas"], key=str)}
+
+
+def abas_sem_a4(papeis):
+    """Toda aba gerada grava o papel A4 (15/12/2026): sem isso, ao salvar a pasta de trabalho
+    inteira em PDF, uma aba pode ficar de fora sem aviso. papeis = {aba: tamanho do papel}
+    (9 = A4 no Excel e no openpyxl). Devolve as abas sem A4."""
+    return [a for a, p in papeis.items() if str(p).strip() != str(PAPEL_A4)]
+
+
+def ordem_do_mapa(descritivo, paginas_mapa):
+    """Descritivo em PDF A4 (16/12/2026): uma página por circuito, com o cabeçalho em todas, na
+    ordem do mapa A4 (página N = circuito da página N do mapa). Devolve (circuitos do descritivo
+    na ordem do mapa, os que não estão no mapa, os do mapa que faltam no descritivo)."""
+    tem = set(descritivo)
+    return ([c for c in paginas_mapa if c in tem], [c for c in descritivo if c not in set(paginas_mapa)],
+            [c for c in paginas_mapa if c not in tem])

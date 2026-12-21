@@ -77,8 +77,8 @@ def test_contas():
     check(VM.folguistas_domingo(20) == 4 and VM.folguistas_domingo(21) == 5
           and VM.folguistas_domingo(24, 6) == 4,
           "folguistas do domingo: pessoas ÷ 5 na 5x2 (÷ 6 na 6x1), para cima")
-    check(abs(VM.km_mes_domingo(10, alterna=True) - 10 * 4.33 / 2) < 1e-9,
-          "faixa em domingos alternados conta metade")
+    check(abs(VM.km_mes_domingo(10, alterna=True) - 10 * 4.42 / 2) < 1e-9 and abs(VM.km_mes_domingo(10) - 44.2) < 1e-9,
+          "domingo: km × 4,42 por mês; faixa em domingos alternados conta metade (× 2,21)")
     check(VM.TURMAS_DOMINGO == 2 and [VM.ciclo_do_domingo(w) for w in range(1, 6)] == [1, 2, 1, 2, 1]
           and [VM.ciclo_do_domingo(w, 3) for w in range(1, 5)] == [1, 2, 3, 1],
           "domingo em 2 ciclos: Ciclo 1 na 1ª semana, Ciclo 2 na 2ª, e volta (cada equipe de 15 em 15 dias)")
@@ -813,6 +813,171 @@ def test_texto_endereco_conferencia(tmp):
           any("Endereço Início/Fim" in i.get("mensagem", str(i)) for i in a), f"campo certo em cada aviso ({a})")
 
 
+# ------------------------------------------------------------------ regras de 14 a 21/12
+def test_linhas_da_rota():
+    pad = VM.padroes()
+    check(pad["linha_max_m"] == 70 and pad["apoio_max_m"] == 300 and pad["domingos_mes"] == 4.42
+          and VM.parametros({"linha_max_m": "60"})["linha_max_m"] == 60,
+          "parâmetros novos: linha de 70 m, apoio a 300 m, 4,42 domingos por mês")
+    check(VM.partes_iguais(150) == (3, 50.0) and VM.partes_iguais(70) == (1, 70.0)
+          and VM.partes_iguais(70.5)[0] == 2 and VM.partes_iguais(3) == (1, 3.0),
+          "linha da rota em partes iguais de no máximo 70 m (150 m = 3 de 50 m)")
+    lc = VM.linha_curta
+    check(lc(5.0, [{}, {}]) is None and lc(30, [{}, {}]) is None, "5 m ou mais não é linha curta")
+    check(lc(3, [{}, {}])["acao"] == "apagar", "linha curta solta sai")
+    check(lc(3, [{"outro": 1}, {"mesmo": 1, "vizinha_m": 30}])["acao"] == "apagar",
+          "linha curta que liga a outro circuito sai (com a cadeia)")
+    j = lc(3, [{"mesmo": 1, "vizinha_m": 30}, {"mesmo": 1, "vizinha_m": 2}])
+    check(j["acao"] == "juntar" and j["ponta"] == 0, "junta primeiro com a vizinha de 5 m ou mais")
+    j = lc(3, [{"mesmo": 1, "vizinha_m": 30, "ponto": True}, {"mesmo": 1, "vizinha_m": 2}])
+    check(j["acao"] == "juntar" and j["ponta"] == 1, "nunca junta na ponta que tem ponto de início/fim")
+    check(lc(3, [{"mesmo": 1, "ponto": True}, {}])["acao"] == "fica",
+          "só junta na ponta do ponto: fica")
+    check(lc(0.6, [{"mesmo": 2}, {"mesmo": 3}])["acao"] == "ajustar"
+          and lc(3, [{"mesmo": 2}, {"mesmo": 2}])["acao"] == "fica",
+          "entre duas junções: a centímetros ajusta o nó, a metros fica")
+    check(lc(3, [{"mesmo": 2}, {}])["acao"] == "fica" and lc(3, [{"meio": True}, {}])["acao"] == "fica",
+          "sai de uma junção com a outra ponta solta, ou ponta no meio de outra linha: fica")
+
+    d = VM.linha_dupla([(0, 0), (40, 0)], [(0, 2), (40, 2)])
+    check(d is not None and abs(d["separacao_m"] - 2.0) < 1e-9 and d["lado_a_lado_m"] >= 30,
+          f"duas linhas do mesmo circuito a 2 m, lado a lado: linha dupla ({d})")
+    check(VM.linha_dupla([(0, 0), (40, 0)], [(0, 5), (40, 5)]) is None,
+          "duas pistas com canteiro (5 m) não são linha dupla")
+    check(VM.linha_dupla([(0, 0), (40, 0)], [(0, 0), (40, 7)]) is None,
+          "ruas que se juntam em ângulo fechado não são linha dupla")
+    check(VM.linha_dupla([(0, 0), (40, 0)], [(20, 1), (20, 40)]) is None
+          and VM.linha_dupla([(0, 0), (20, 0)], [(20, 0), (40, 0)]) is None,
+          "rua transversal e linha que só continua na ponta não são linha dupla")
+    check(VM.linha_dupla([(0, 0), (40, 0)], [(30, 2), (36, 2)]) is not None
+          and VM.linha_dupla([(0, 0), (40, 0)], [(34, 2), (50, 2)]) is None,
+          "lado a lado: 8 m ou 80% da menor (6 m de 16 m não é dupla)")
+
+
+def test_pontos_inicio_fim():
+    af = VM.afastar_ponto_da_borda
+    check(af(1.2, 0) is None and af(0.4, 0.6) == ("recuar", 0.6) and af(0.4, 2.5) == ("disco", 1.05),
+          "ponto a menos de 1 m da borda: a linha recua com ele até 2 m; mais que isso, disco de 1,05 m")
+    pontas = [(1, 0, 0.5), (3, 0, 2.0), (-5, 0, 3.0)]
+    check(VM.ponta_para_o_ponto((0, 0), pontas) == (3, 0)
+          and VM.ponta_para_o_ponto((0, 0), pontas, ocupadas=[(3, 0)]) == (-5, 0)
+          and VM.ponta_para_o_ponto((0, 0), [(1, 0, 0.5)]) is None,
+          "ponto sem linha vai para a ponta mais perto a 1 m da borda (não a do outro ponto)")
+    check(VM.inicio_fim_pelas_pontas([(0, 0), (5, 100), (3, 50)]) == ((5, 100), (0, 0))
+          and VM.inicio_fim_pelas_pontas([(0, 0), (100, 5), (50, 3)]) == ((0, 0), (100, 5)),
+          "planejado do meio-fio: norte-sul = início ao norte; senão início a oeste")
+
+
+def test_sobreposicao_mesmo_turno():
+    do = VM.dono_da_sobreposicao
+    check(do({"meio_fio_m": 10}, {}) == "a" and do({}, {"meio_fio_m": 4}) == "b",
+          "sobreposição fica com quem tem meio-fio na peça")
+    check(do({"meio_fio_m": 0.2}, {"rota": True}) == "b",
+          "ponta de esquina do meio-fio (até 25 cm) não conta")
+    check(do({"meio_fio_m": 3}, {"meio_fio_m": 3}) == "excecao",
+          "meio-fio dos dois na peça: exceção (o usuário marca)")
+    check(do({"meio_fio_m": 3}, {"rota": True}) == "dividir" and do({"rota": True}, {"rota": True}) == "dividir",
+          "rota ou ponto do outro na peça: divide no meio entre as rotas")
+    check(do({}, {}) is None, "ninguém com meio-fio nem rota: fica pela divisa")
+    antes = {("sarjeta", "A"): 1, ("sarjeta", "B"): 1, ("poligono", "C"): 1, ("ponto", "E"): 1}
+    depois = {("sarjeta", "A"): 2, ("sarjeta", "B"): 3, ("poligono", "C"): 2, ("ponto", "E"): 1,
+              ("rota", "D"): 1}
+    check(VM.mudou_fora_da_troca(antes, depois, ["A", "B"]) == ["C", "D"],
+          "troca de ruas: circuito de fora da troca que mudou em qualquer camada")
+
+
+def test_um_ponto_de_apoio():
+    cand = {"C1": [{"lugar": "L1", "dist_area": 50, "dist_rota": 60},
+                   {"lugar": "L2", "dist_area": 0, "dist_rota": 5, "no_mapa": False},
+                   {"lugar": "L3", "dist_area": 0, "dist_rota": 10}],
+            "C2": [{"lugar": "L3", "dist_area": 120, "dist_rota": 140}],
+            "C3": [{"lugar": "L4", "dist_area": 350, "dist_rota": 360}],
+            "C4": [{"lugar": "L5", "dist_area": 0, "dist_rota": 40},
+                   {"lugar": "L6", "dist_area": 0, "dist_rota": 15}]}
+    e = VM.um_ponto_por_circuito(cand)
+    check(e == {"C1": "L3", "C2": "L3", "C3": None, "C4": "L6"},
+          f"um ponto por circuito: o mais perto que aparece no mapa, até 300 m; empate pela rota ({e})")
+    a, c = VM.registros_de_apoio(e, {"L3": [11], "L1": [12], "L6": [13, 14]})
+    check(a == {11: "C1", 12: 0, 13: "C4", 14: 0} and c == [("L3", "C2")],
+          "lugar de dois circuitos ganha uma cópia; o que sobra fica com circuito 0")
+    a, c = VM.registros_de_apoio({"C1": "L3", "C2": "L3"}, {"L3": [11, 15]})
+    check(a == {11: "C1", 15: "C2"} and c == [], "registro repetido é usado antes de fazer cópia")
+
+
+def test_km_area():
+    check(abs(VM.varredores_justos(144.0) - 10.0) < 1e-9, "varredores = km por semana ÷ (2,88 × 5)")
+    km = {"X": 50.0, "Y": 65.0, "Z": 80.0, "W": 30.0}
+    n = VM.repartir_varredores(km)
+    check(n == {"X": 4, "Y": 5, "Z": 5, "W": 2}, f"total 16 pelos maiores restos, sem área acima do teto ({n})")
+    check(all(k / (n[a] * 5) <= 3.30 + 1e-9 for a, k in km.items())
+          and all(VM.faixa_de_varredores(k)[0] <= n[a] <= VM.faixa_de_varredores(k)[1] for a, k in km.items()),
+          "cada área entre o mínimo do teto e a conta arredondada para cima")
+    check(VM.repartir_varredores(km, 15) == {"X": 4, "Y": 4, "Z": 5, "W": 2},
+          "total decidido pelo usuário")
+    try:
+        VM.repartir_varredores(km, 14)
+        check(False, "total que não cabe no teto: erro com o mínimo")
+    except ValueError as ex:
+        check("o mínimo é 15" in str(ex), "total que não cabe no teto: erro com o mínimo")
+    check(VM.repartir_varredores({"P": 3.0, "Q": 64.0}) == {"P": 1, "Q": 4}, "toda área com pelo menos 1")
+    check(VM.faixa_de_varredores(100.0) == (7, 7) and VM.faixa_de_varredores(0.5) == (1, 1)
+          and VM.faixa_de_varredores(65.0) == (4, 5), "faixa de varredores de cada área")
+    cel = [("q1", 1.55), ("q2", 1.7), ("q3", 4.0)]
+    check(VM.celula_que_basta(cel, 84.0, 5) == "q2" and VM.celula_que_basta(cel, 80.0, 5) is None,
+          "acima do teto passa a menor quadra que basta, com folga de 0,1 km por semana")
+    try:
+        VM.celula_que_basta([("q1", 0.3)], 84.0, 5)
+        check(False, "nenhuma quadra basta: erro")
+    except ValueError:
+        check(True, "nenhuma quadra basta: erro")
+    check(VM.lado_da_quadra({"esquerda": 300.0, "direita": 1200.0}) == "direita",
+          "corte desenhado: a quadra vai inteira para o lado da maior parte")
+    p = VM.pontos_do_corte([(0, 0), (20, 0)])
+    check(len(p) == 3 and p[0] == ((0.0, 40.0), (0.0, -40.0)) and p[2][1] == (20.0, -40.0),
+          "conferência do corte: pontos a 40 m de cada lado, a cada 10 m")
+    check(VM.corte_confere(19, 20) == (True, 0.95) and not VM.corte_confere(18, 20)[0],
+          "corte confere com 95% dos pontos na área do lado")
+    check(abs(VM.equipes_5x2([(6, 1.0), (3, 1.0), (2, 0.5)]) - 2.0) < 1e-9,
+          "equipes 5x2 = Σ(parte × dias) ÷ 5")
+
+
+def test_escala_e_planilha():
+    nomes = {501: "FULANO DE TAL", 502: "BELTRANO DE TAL", 503: "FULANO DE TAL"}
+    mo = VM.matricula_de_outra_pessoa
+    check(mo(502, 501, nomes) and mo(502, None, nomes),
+          "matrícula de outra pessoa (ou vaga preenchida) tira a Observação da sugestão")
+    check(not mo(503, 501, nomes) and not mo("-", 501, nomes) and not mo("", 501, nomes)
+          and not mo("0501", 501, nomes) and not mo(999, 501, nomes),
+          "mesmo nome com outro número, '-', vazio e a própria sugestão ficam com a Observação")
+    check(VM.semana_cinco_e_duas(["X", "X", "folga", "X", "X", "X", "folga"]) == (5, 2)
+          and VM.semana_cinco_e_duas(["reserva", "X", "folga", "X", "X", "faz o A3 X (reserva)", "folga"]) == (5, 2)
+          and VM.semana_cinco_e_duas(["X"] * 6 + ["folga"]) == (6, 1),
+          "toda linha com 5 dias de trabalho e 2 folgas")
+    check(VM.texto_dia_folguista() == ("reserva", "808080")
+          and VM.texto_dia_folguista("A3", "X1") == ("faz o A3 X1 (reserva)", "0000FF"),
+          "folguista: 'faz o <tipo> <circuito> (reserva)' em azul; dia livre 'reserva' em cinza")
+    b = VM.blocos_semana_domingo([{"ciclo": 2, "ordem": 1, "id": "d"}, {"ciclo": 1, "ordem": 2, "id": "b"},
+                                  {"ciclo": 1, "ordem": 1, "id": "a"}])
+    check([f for f, _ in b] == ["Ciclo 1: 2 duplas", "Ciclo 2: 1 dupla"]
+          and [x["id"] for x in b[0][1]] == ["a", "b"], "semana do domingo: Ciclo 1 em cima, na ordem da aba")
+    check(VM.duplas_por_dia([{"dias": [1, 1, 1, 1, 1, 0, 0]}, {"dias": [0, 1, 1, 1, 1, 1, 0]},
+                             {"dias": [1] * 7, "folguista": True}]) == [1, 2, 2, 2, 2, 1, 0],
+          "duplas por dia sem os folguistas")
+    check(VM.abas_que_saem({"G1": ["RA1", "RA2"], "G2": ["RA3"]}, {"G1": ["RA1", "RA2", "RA3"]}) == (["G2"], [])
+          and VM.abas_que_saem({"G1": ["RA1"], "G2": ["RA2", "RA3"]}, {"G1": ["RA1", "RA2"]}) == ([], ["RA3"]),
+          "regravação: a aba só sai se as RAs dela continuam em outra aba")
+    f = VM.faltam_nas_abas({"G1": {"ras": ["RA1"], "circuitos": ["C1", "C2"], "duplas": ["d1"]}},
+                           ras=["RA1", "RA2"], circuitos=["C1", "C2", "C3"], duplas=["d1"])
+    check(f == {"ras": ["RA2"], "circuitos": ["C3"], "duplas": []}, "RA, circuito ou dupla fora das abas")
+    check(VM.abas_sem_a4({"G1": 9, "G2": "9", "G3": 1}) == ["G3"], "toda aba com papel A4")
+    check(VM.ordem_do_mapa(["C3", "C1", "C2", "C9"], ["C1", "C2", "C3", "C4"]) == (["C1", "C2", "C3"], ["C9"], ["C4"]),
+          "descritivo A4 na ordem do mapa (página N = circuito N)")
+    k = VM.km_mes_com_domingo([{"km": 10, "dias": [1, 0, 1, 0, 1, 0, 1]},
+                               {"km": 4, "dias": [0] * 6 + [1], "alterna": True}])
+    check(abs(k["seg_sab"] - 129.9) < 1e-9 and abs(k["domingo"] - 53.04) < 1e-9
+          and abs(k["total"] - 182.94) < 1e-9, f"km por mês = seg-sáb × 4,33 + domingo × 4,42 ({k})")
+
+
 if __name__ == "__main__":
     test_contas()
     test_fechamento()
@@ -829,6 +994,12 @@ if __name__ == "__main__":
     test_funcionarios_editados()
     test_vm_das_equipes()
     test_texto_endereco()
+    test_linhas_da_rota()
+    test_pontos_inicio_fim()
+    test_sobreposicao_mesmo_turno()
+    test_um_ponto_de_apoio()
+    test_km_area()
+    test_escala_e_planilha()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_va_")
     try:
         test_pontos_apoio(tmp)

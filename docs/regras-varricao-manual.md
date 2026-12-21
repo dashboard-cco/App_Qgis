@@ -36,7 +36,10 @@ ajustáveis (`PARAMETROS` em `varricao_manual.py`). O que o edital não diz fica
 | `salto_bloco_m`, `isolado_max_m` | 250, 700 | pedaço separado do corpo e bloco isolado (m) |
 | `travessia_m` | 200 | ruas de frente na divisa de uma travessia (m) |
 | `ponto_borda_m` | 1 | início e fim a pelo menos isso da borda (m) |
-| `apoio_raio_m` | 30 | raio do ponto de apoio (m) |
+| `apoio_raio_m` | 30 | raio do ponto de apoio na regra antiga, um registro para cada circuito perto (m) |
+| `apoio_max_m` | 300 | ponto de apoio do mapa A4: um por circuito, a até esta distância da área (m; item 8) |
+| `domingos_mes` | 4,42 | km por mês do domingo = km de cada domingo × domingos por mês (item 6) |
+| `linha_max_m` | 70 | linha da rota no máximo, em partes iguais (m; item 5). O órgão aceita até 200 |
 | `espalhado_*` | 250, 400, 60, 3, 3, 800, 150 | limites do aviso de circuito espalhado (item 4) |
 
 Onde ajustar:
@@ -65,9 +68,13 @@ Onde ajustar:
 - A equipe é uma **dupla**.
 - Na 5x2 cada dupla trabalha 5 dias, com a folga intercalada de segunda a sábado.
 - **km por mês** = km de sarjeta × dias por semana × **4,33**.
+  - O domingo é à parte: km de cada domingo × **4,42** domingos por mês (item 6).
+  - km por mês do plano = segunda a sábado × 4,33 + domingo × 4,42 (`km_mes_com_domingo()`, decisão de 16/12/2026).
+    Assim o total da tabela bate com a soma dos campos de km por mês da base.
 - O km de varrição é medido na sarjeta (meio-fio).
   - No plano do edital, `extensao_sarjeta` é gravada em metros; no plano atual, em km.
   - O plugin descobre a unidade pela mediana (acima de 50 = metros).
+  - A extensão guardada no campo é **igual ao comprimento desenhado** da sarjeta (item 9).
 - A caminhada entre pedaços do mesmo circuito não entra no km de sarjeta.
 
 ## 2. Teto e média
@@ -182,6 +189,14 @@ edital pede").
     - de preferência, a parte solta de quem dá vai para quem encosta nela: quem dá fica com menos partes;
     - o aviso de espalhado que aparece só por causa das partes que o circuito já tinha vai para o usuário, com a explicação. Ex.: a fileira de prédios fica inteira num circuito e passa de 800 m de ponta a ponta, e os 2 pedaços soltos já existiam. Rua nova longe, não;
     - entre circuitos com os mesmos dias, o km/mês não muda. Dizer quantos km de sarjeta mudaram de turno.
+- **Troca de ruas entre circuitos do mesmo dia, ou circuito novo feito com ruas dos outros** (decisão de 15/12/2026):
+  - os circuitos que não estão na troca não mudam em nenhuma camada, nem por fiapo nem por acerto de ponto
+    (`mudou_fora_da_troca()` aponta os que mudaram);
+  - a borda de fora do conjunto trocado continua a mesma;
+  - vão ou sobreposição de menos de 1 mm entre dois circuitos trocados vai para o que tem rota nele, ou para o de
+    mais divisa;
+  - parte sem rota do próprio circuito (até 150 m²) vai para o vizinho trocado com mais divisa;
+  - vão de menos de 1 mm que vira buraco dentro de um polígono entra nesse polígono.
 - **Barreiras** (a distância em linha reta não basta):
   - **dura**: via que a dupla não atravessa com segurança; o circuito não cruza. No DF: Eixo Rodoviário (Eixão) e Estrada Parque Polícia Militar;
   - **de uma travessia**: o circuito só passa para o outro lado por ruas de frente a até **200 m**, e pedaço longe do outro lado não vale. No DF: L2, W3 e L4 Sul.
@@ -219,7 +234,37 @@ edital pede").
     - pedacinho solto de um vizinho dentro do buraco sai do vizinho;
     - parte nova do polígono, pequena (menos de 50 m²), separada do resto e sem rota do circuito, vai para o vizinho com mais divisa, se ele tem metade da borda dela ou mais (`vizinho_da_parte_solta`). Ex.: 4,31 m² do canteiro em volta do meio-fio que foi para o vizinho, depois de refazer o cruzamento. A conferência avisa (`parte_solta_sem_rota`) toda parte assim, nova ou antiga, com o vizinho que fica com ela;
     - lasquinha solta, sem rota, sai do circuito e vai para o vizinho que encosta nela;
+    - a parte solta vai só para vizinho do **mesmo turno** (decisão de 14/12/2026; o circuito só de domingo é um turno
+      à parte). A conferência mede a divisa só com os vizinhos do mesmo turno;
+    - parte solta sem rota e sem meio-fio do circuito (meio-fio a até 1 m conta como dela) sai do polígono, de
+      qualquer tamanho: ninguém a varre;
+    - a diferença entre a borda antiga e a nova, do lado de fora do polígono, não é vão;
+    - vão do desenho entre dois vizinhos volta para quem tinha o lugar antes;
   - o buraco grande que é miolo de quarteirão fica.
+- **Duas feições de polígono com o mesmo código** (um corte no ArcMap; decisão de 15/12/2026): juntar as duas antes
+  das outras conferências. O polígono juntado por engano volta ao de antes, com a divisa refeita pelo meio-fio de
+  agora, e a feição a mais do mesmo circuito volta para a principal.
+- **Sobreposição de polígonos do mesmo turno** (decisões de 14 e 15/12/2026; `dono_da_sobreposicao()`):
+  - fica com o circuito que tem meio-fio na peça; sem meio-fio de ninguém, com o que tem rota nela;
+  - meio-fio dos dois na peça = exceção: o usuário marca na topologia (o script não decide);
+  - a rota ou o ponto do outro dentro da peça impede passar tudo: a peça é dividida no meio do caminho entre as
+    rotas, e a faixa em volta de cada rota e de cada ponto fica com o dono;
+  - a faixa sem rota vai para o dono do meio-fio;
+  - a ponta de esquina do meio-fio (até 25 cm) não conta;
+  - a parte solta que sobra vai para o vizinho;
+  - dia × noite e tesourinha são exceção (desenho).
+- **Divisa devolvida** (quando o usuário aponta a divisa no lugar errado; decisões de 15 e 16/12/2026):
+  - a base é o polígono de antes da edição mais o que o usuário mudou de propósito; só volta a peça que foi para o
+    vizinho;
+  - a divisa é refeita só até 3 m da rota ou do meio-fio do lado errado; a ponta de esquina até 25 cm não conta;
+  - a área dos dois juntos não muda, e os outros vizinhos também não;
+  - a divisão pela zona não deixa parte solta: a parte que encosta na zona, sem rota nem meio-fio do dono (mais de
+    0,25 m) e que encosta no outro circuito vai para o outro;
+  - divisa refeita por linha reta: a peça larga é dividida pela linha mais perto; a peça fina volta só com o vértice
+    que passou do ponto de troca do meio-fio, com a coordenada exata;
+  - meio-fio do outro lado da rota do vizinho não se resolve pelo polígono;
+  - a divisa que acompanha a ponta de uma linha é refeita só numa faixa de 0,6 m em volta do pedaço que está fora,
+    sem passar o polígono inteiro pela grade; o buraquinho novo que nenhum polígono do turno cobre é fechado.
 - **A rota (planejado) nunca sai do próprio polígono; a sarjeta (quantificação) pode sair:**
   - vale também para a ponta do trecho que vai até a rua do vizinho no cruzamento;
   - a medida é a da topologia do órgão: regra "Must Be Inside", com tolerância de **1 mm**;
@@ -269,7 +314,44 @@ edital pede").
   - sem linha multiparte: cada parte vira uma linha simples, com os mesmos atributos;
   - duas linhas do mesmo circuito que se cruzam são quebradas no ponto do cruzamento;
   - trecho repetido dentro do mesmo circuito é aparado;
-  - passarela e tesourinha, dia x noite e domingo podem cruzar e repetir: é do desenho, e vira exceção na topologia.
+  - passarela e tesourinha, dia x noite e domingo podem cruzar e repetir: é do desenho, e vira exceção na topologia;
+  - ponta de rota a menos de 0,5 m de outra linha do mesmo circuito é ligada a ela; a linha que passa do nó é cortada
+    no nó (decisão de 14/12/2026);
+  - o trecho que ficou no circuito antigo depois que o usuário mudou o polígono em volta dele passa para o circuito do
+    polígono.
+- **Comprimento das linhas da rota** (decisão de 16/12/2026):
+  - no máximo **70 m** (`linha_max_m`), divididas em partes iguais (`partes_iguais()`: 150 m = 3 de 50 m). O órgão
+    aceita até 200 m na varrição; acima disso continua erro (`comprimento`). Entre 70 e 200 m é aviso do método
+    (`linha_metodo`);
+  - com linhas de até 70 m, o aviso de mínimo de 50 m do órgão vira ruído (muitas partes ficam entre 35 e 70 m):
+    **a rever** com o usuário;
+  - linha com menos de **5 m** (`linha_curta()`):
+    - solta, sem ligação nenhuma: sai;
+    - que liga a outro circuito: sai, junto com a cadeia de linhas curtas;
+    - ligada a uma linha do mesmo circuito: junta com ela, primeiro com a vizinha de 5 m ou mais, e nunca na ponta
+      que tem ponto de início ou fim;
+    - entre duas junções a menos de 1 m: o nó é ajustado (as ruas se encontram num nó só);
+    - entre junções a metros, saindo de uma junção com a outra ponta solta, ou com a ponta no meio de outra linha:
+      fica.
+- **Linha dupla** (decisão de 14/12/2026; `linha_dupla()`, aviso `linha_dupla`): no plano de antes, cada meio-fio
+  da rua era de um circuito, com a sua linha. Quando os dois ficam no mesmo circuito, a rua fica com duas linhas, e o
+  certo é uma só, interligada.
+  - critério: mesmo circuito; paralelas (até 10 graus); a até 3,5 m uma da outra; lado a lado por 8 m ou por 80% da
+    menor; separação quase constante (até 1 m entre 10% e 90% das medidas, a cada 1 m). Linhas que só se encostam
+    na ponta não contam;
+  - não entram: ruas que se juntam em ângulo fechado e as duas pistas de rua com canteiro (mais de 3,5 m);
+  - fica a linha do lado do ponto de início ou fim; sem ponto, a mais comprida;
+  - a travessa que chegava na linha que sai passa a chegar na que fica, e esta é quebrada ali (nó novo);
+  - a linha que fica é esticada até o nó ou até o fim da rua;
+  - nenhuma ligação pode sobrepor outra linha, cruzar ou sair do polígono;
+  - depois de esticar até o nó, conferir que a ponta ficou dentro do polígono; se não, a divisa acompanha;
+  - ao apagar uma das duas, conferir que ela não era a única linha do circuito naquele trecho;
+  - ponta que encosta no meio da linha do vizinho a centímetros do nó vai para o nó;
+  - nó novo colado em outro nó: os dois viram um só.
+- **Cruzamento em dois níveis** (ponte, viaduto, tesourinha; decisão de 15/12/2026):
+  - o meio-fio não troca de circuito no cruzamento: cada via fica inteira no seu circuito;
+  - a rota de cima passa por cima sem nó;
+  - os dois polígonos cobrem o cruzamento (a sobreposição é exceção).
 - **Pista dupla:** o trecho curto (até 20 m) de travessa preso entre dois cortes da mesma via principal (o canteiro) é apagado, e o polígono dele vai para a via principal.
 - **Limpeza:**
   - fiapos e espinhos com menos de 0,6 m de largura vão para o vizinho com maior divisa;
@@ -298,6 +380,7 @@ edital pede").
   - meio da rua, fim de rua e ponta de ilha são erro;
   - quando uma rua troca de circuito, o pedacinho de meio-fio que vai junto e fica no meio do meio-fio de outros (no lado reto do T, ou o começo da rua do vizinho logo depois da esquina, com as duas pontas no meio-fio de outro circuito) volta para o circuito que tinha esse meio-fio. Vale também entre o dia e a noite;
     - se ninguém em volta tinha esse meio-fio, ele fica com o vizinho dos dois lados (`dono_do_pedacinho`). Isso acontece quando o meio-fio era do próprio circuito, que tinha a rua toda, e a rua passou para o vizinho. Ex.: a avenida dupla passou para o vizinho, e 0,88 m do meio-fio do canteiro, em frente à rua que ficou, sobrou no meio do meio-fio dele;
+    - meio-fio de um circuito no meio do meio-fio do vizinho (dentro do polígono do vizinho, com o vizinho dos dois lados e longe da esquina) passa para o vizinho, emendado na linha dele sem nó novo; o km, o km/mês e o relatório acompanham (decisão de 16/12/2026);
   - a troca que cai no lado reto de um T (o meio-fio segue reto e muda de circuito no ponto em que a rua de frente chega) vai para a esquina mais perto (`esquina_do_meio_fio`):
     - esquina = ângulo de 40 a 150 graus entre os dois lados, medido com 10 m de cada lado; 160 graus ou mais é linha reta (`troca_em_linha_reta`);
     - o meio-fio que chega ao T é cortado no vértice do meio da curva da esquina. O pedaço entre a esquina e o T volta para o circuito que já tinha o meio-fio daquele lado, juntado à linha dele (sem nó novo);
@@ -337,24 +420,39 @@ edital pede").
     - o que é só de um turno (travessa, transversal) continua só dele;
     - a lasquinha solta que sobra do fechamento dos vãos sai.
 - **Passarelas e tesourinhas:** nos cruzamentos com elas, os polígonos podem ficar um sobre o outro. A conferência conta essas sobreposições à parte.
-- **Pontos de início e fim:**
-  - ficam na ponta de uma linha do próprio circuito, dentro do polígono e a pelo menos **1 m** da borda;
+- **Pontos de início e fim** (decisões de 14 a 16/12/2026):
+  - ficam na **última ponta** de uma linha do próprio circuito (nó do circuito aceito), com a coordenada exata da
+    ponta, dentro do polígono e a pelo menos **1 m** da borda;
   - padrão: início na ponta de via mais ao norte e fim na mais ao sul;
-  - ponto em cima de divisa é erro da topologia ("Must Be Properly Inside"). O ponto não vai para outra rua:
-    - o trecho recua 0,5 m da divisa e o ponto fica na ponta nova;
-    - onde o trecho chega em ângulo fechado na rota do vizinho, recua mais, de meio em meio metro, até a ponta ficar a 0,30 m da divisa;
+  - ponto em cima de divisa, ou a menos de 1 m dela, é erro da topologia ("Must Be Properly Inside"). O ponto não
+    vai para outra rua (`afastar_ponto_da_borda()`):
+    - na divisa, a linha termina no ponto: a ponta da linha recua junto com o ponto até ele ficar a 1 m da borda;
+    - se o recuo passaria de 2 m (a linha corre junto da divisa), a divisa acompanha o ponto: um disco de 1,05 m em
+      volta dele, tirado do vizinho do mesmo turno, sem chegar na rota, no meio-fio nem nos pontos do vizinho;
+    - ponto no meio de uma linha, a 1 a 2 m de um nó do circuito na divisa: o pedacinho até o nó sai e o ponto
+      fica na ponta;
+    - ponto num nó de duas linhas: um pedaço de uma das linhas é cortado, e o ponto fica na ponta dela;
+    - ponto a menos de 1 m da divisa numa ponta solta recua com a ponta da linha; num nó onde a rota continua, a
+      divisa acompanha o ponto;
+  - ponto que ficou sem linha (o usuário apagou a rota onde ele estava) vai para a ponta da rota do próprio
+    circuito mais perto do lugar de antes (nó aceito), a 1 m ou mais da borda e que não seja a do outro ponto do
+    circuito (`ponta_para_o_ponto()`). O endereço muda só se a via mudar;
   - no nó onde as rotas de dois circuitos se encontram, a divisa passa pelo nó: cada circuito fica com o setor em volta da própria rota, até a bissetriz com a rota do vizinho;
     - dar a um deles um disco em volta do nó deixa o ponto do outro colado na divisa;
   - ponto que um acerto automático levou para longe volta para o lugar de antes.
 - **Edição à mão da sarjeta** (ArcMap ou QGIS): depois dela, recalcular `extensao_sarjeta`. A rota, a área e os pontos acompanham a sarjeta editada.
+  - quando o usuário passa meio-fio de um circuito para outro, o campo de km (extensão e km/mês, na mesma
+    proporção), a rota e o polígono acompanham, e o relatório da RA também (decisões de 15/12/2026).
 
 ## 6. Domingo
 
 - **Folguistas do domingo** = pessoas que varrem no domingo ÷ 5. Na 6x1 era ÷ 6.
   - Eles cobrem na semana a folga de quem varreu no domingo.
+- **km por mês do domingo** = km de cada domingo × **4,42** domingos por mês (`domingos_mes`; decisão de 16/12/2026,
+  antes × 4,33). Os outros dias continuam × 4,33.
 - **Faixas varridas em domingos alternados** (ex.: Faixas do Eixão, Norte num domingo e Sul no outro):
   - é uma dupla que se alterna;
-  - o km do mês conta metade (`km_mes_domingo(alterna=True)`).
+  - o km do mês conta metade: cada faixa × 2,21 (`km_mes_domingo(alterna=True)`).
 - **Rodízio em 2 ciclos** (decisão de 11/12/2026; antes eram 3 turmas):
   - Ciclo 1 = domingo da 1ª semana, Ciclo 2 = domingo da 2ª semana, e volta para o Ciclo 1
     (`ciclo_do_domingo`);
@@ -474,6 +572,32 @@ edital pede").
   gerador é refeito e as linhas que ele não escreve ficam embaixo. Linha que começa como um texto do gerador é dele e é
   refeita, mesmo que tenha mudado. Por isso todo texto novo do gerador tem de começar como um dos que ele já conhece
   (senão vira nota na regravação seguinte).
+- **Observação da sugestão × matrícula digitada** (`matricula_de_outra_pessoa()`, decisão de 14/12/2026): a
+  Observação escrita para a pessoa sugerida sai quando a matrícula digitada é de **outra pessoa** (nome diferente na
+  lista de funcionários), ou quando a vaga sem sugestão é preenchida. O mesmo nome com outro número (matrícula
+  corrigida), "-" e vazio ficam com a Observação.
+- **Dias do folguista** (`texto_dia_folguista()`, decisão de 16/12/2026): no dia em que faz um circuito sem par,
+  "faz o <tipo> <circuito> (reserva)", em azul; o dia livre é "reserva", em cinza.
+- **Planilha de duplas por dia** (decisões de 15 e 16/12/2026): quantas duplas varrem de fato em cada dia, de segunda a
+  domingo (`duplas_por_dia()`), tirada da escala nominal:
+  - uma aba por grupo de RAs, com os grupos que o usuário escolher; uma tabela por turno com as RAs do grupo juntas;
+    a coluna do VM e, na folga, o VM de quem varre no lugar; os folguistas ficam fora da conta;
+  - no alto de cada aba, a tabela antes × depois (6x1 × 5x2, Novo − Hoje e a soma do grupo), conferida com a escala
+    e com a base;
+  - o folguista só cobre outra aba se for do mesmo grupo de folga, e isso fica anotado nas duas abas;
+  - **igual ao quadro**: a planilha bate célula a célula com a escala nominal, na mesma ordem da aba nominal (o teste
+    lê o quadro direto); a coluna Dom tem cor própria;
+  - **toda linha mostra 5 dias de trabalho e 2 folgas** (`semana_cinco_e_duas()`). As duplas do rodízio do domingo
+    aparecem em duas tabelas: na semana normal, o domingo é só "folga"; na **semana do domingo**, as 2 folgas e o
+    circuito do domingo, com o Ciclo 1 em cima e o Ciclo 2 embaixo, cada um aberto por uma faixa com o número de
+    duplas, na ordem da parte do domingo da aba nominal (`blocos_semana_domingo()`);
+  - o domingo em rodízio tem uma conta por ciclo; a folga a mais da semana do ciclo é coberta pelos folguistas do
+    domingo;
+  - conferir que toda RA da escala, todo circuito da base e toda dupla do rodízio estão em alguma aba
+    (`faltam_nas_abas()`);
+  - na regravação, uma aba só sai se as RAs dela continuam em outra aba (`abas_que_saem()`);
+  - toda aba gerada grava o papel **A4** (`abas_sem_a4()`): sem isso, ao salvar a pasta inteira em PDF, a aba pode
+    ficar de fora sem aviso.
 - **O que o usuário digitou não se perde (lição de 11/12/2026):** uma regravação trocou pela sugestão matrículas
   digitadas à mão, sem erro nenhum, porque a leitura reconhecia a linha de pessoa pelo começo do texto da fórmula e a
   fórmula tinha mudado. Por isso:
@@ -506,12 +630,20 @@ edital pede").
   - PDFs em `Mapas_A4/PDF/<RA>/<código>.pdf`.
 - **Pontos de apoio** (NR-38):
   - cada página mostra só os pontos cujo campo `CIRCUITO` é o código da página: consulta por página no ArcMap, filtro por `@atlas_pagename` no QGIS;
-  - quando os circuitos mudam, os pontos têm de ser ligados de novo aos circuitos novos (`pontos_apoio_por_circuito()`):
-    - cada lugar (mesma posição e mesmo nome) vira um registro para **cada** circuito cuja área fica a até **30 m**;
-    - se nenhuma fica, vai para o circuito mais perto;
-    - campos novos: `CIRC_ANT` (circuito antigo) e `DIST_M` (distância até a área);
-    - a saída é um shapefile em UTF-8;
-    - o arquivo original não é alterado.
+  - **um ponto de apoio por circuito** (decisão de 15/12/2026; `um_ponto_por_circuito()`):
+    - o lugar mais perto da área do circuito (dentro da área conta 0 m), entre os que aparecem no mapa dele (dentro
+      do quadro da página, a 5 mm ou mais da beirada); no empate, o mais perto da rota;
+    - lugar a mais de **300 m** da área não conta: o circuito fica sem ponto;
+    - um lugar pode servir a vários circuitos: primeiro usa os registros repetidos que o lugar já tinha, depois faz
+      cópia (mesma posição e campos); o registro que sobra fica com circuito 0, e nada é apagado
+      (`registros_de_apoio()`). Os pontos não saem do lugar;
+    - entrega: só os pontos com circuito, um por circuito, e um .lyr com o filtro por página;
+  - regra antiga (`pontos_apoio_por_circuito()`), ainda no código para ligar os pontos aos circuitos novos: cada lugar
+    vira um registro para **cada** circuito cuja área fica a até 30 m (sem nenhum, o mais perto), com os campos
+    `CIRC_ANT` e `DIST_M`, num shapefile em UTF-8, sem alterar o original.
+- **Descritivo em PDF A4** (decisão de 16/12/2026): uma página por circuito, com o cabeçalho em todas, na ordem do
+  mapa A4 (página N do descritivo = circuito da página N do mapa; `ordem_do_mapa()`). Refazer quando a planilha do
+  descritivo ou o mapa mudarem. No Excel, não usar "redefinir todas as quebras de página": volta a escala para 100%.
 - **Texto do tamanho médio:**
   - "TAMANHO MÉDIO GERAL: x,xx km" = média por varredor, arredondada **uma vez** em 2 casas, × 2;
   - exemplo: 2,89 × 2 = 5,78 (`tamanho_medio_texto()`).
@@ -563,6 +695,9 @@ edital pede").
   - depois, fazer rota, área e pontos acompanharem o que ele editou;
   - se ele mesmo já fez a rota, o polígono e o ponto acompanharem a sarjeta, o desenho dele fica, depois de conferido nas regras. Só o km acompanha: extensão da sarjeta e km/mês pela geometria, e os relatórios;
   - o km da sarjeta e o km/mês sempre acompanham o desenho. O meio-fio passado à mão deixa o campo com o km de antes; a conferência avisa (`km_sarjeta_desenho`);
+    - a extensão guardada no campo tem de ser **igual ao comprimento desenhado**, e o km/mês = km × dias por semana × 4,33 (o domingo × 4,42). A diferença pode vir do plano original;
+    - ao corrigir, gravar **só os campos** (extensão, comprimento em km e km/mês), sem a geometria junto: regravar a geometria faz o ArcGIS marcar "área alterada" na topologia em volta do circuito (decisão de 21/12/2026);
+    - a conferência da correção: só esses campos mudaram, só nos circuitos corrigidos; as outras camadas ficaram iguais; nenhuma área alterada nova; extensão = desenho em todos os circuitos; a diferença do total é só a dos corrigidos;
   - antes de gravar, comparar a principal com o retrato do ensaio. Se ele mexeu nesse meio-tempo, tirar retrato novo e repetir o ensaio em cima do que ele fez.
 - **Prints do usuário:**
   - cor = frequência;
@@ -596,7 +731,8 @@ edital pede").
   - o endereçamento vem do mapa (lotes e nomes das vias);
   - o descritivo sai no formato do original;
   - quando uma rua troca de circuito, o endereçamento de quem perdeu e de quem ganhou é refeito pelo mapa, e o descritivo acompanha. A referência é o texto gravado na base: a planilha do descritivo fica igual a ele, em texto, turno e frequência;
-  - passar só a sarjeta não muda o endereçamento, que vem da rota;
+  - o endereçamento segue o **meio-fio** do circuito, não a rota (decisão de 15/12/2026): passar só a sarjeta muda o endereçamento dos dois circuitos. Conferir item a item: baias e avenida larga enganam o texto feito pela rota;
+  - ponto de início ou fim que vai para outra via: o endereço do ponto acompanha;
   - erro de digitação do mapa vai para uma lista de grafia, aplicada ao ler os nomes (ex.: EXIO → EIXO, SOBRADINO → SOBRADINHO, CONJUTO → CONJUNTO). Assim as grafias diferentes da mesma rua se juntam;
   - o texto antigo que fica (onde o mapa não cobre a rota) é corrigido à mão: erro de digitação, ponto no lugar de vírgula ("BLOCOS D, E. F. G"), trecho repetido no fim e minúscula;
   - onde o mapa não tem lote nem nome de via (ex.: estacionamentos de prédios em fileira, chamados por bloco), o texto vem do que o usuário informa (fotos, placas, "estes são do circuito X"). A posição de cada bloco sai de um mapa aberto (nome do prédio) ou do cadastro de lotes, e cada bloco fica só no texto do circuito cujo polígono o cobre. O que o mapa da rota dá (vias com nome) entra junto;
@@ -617,6 +753,8 @@ do edital; sem `parametros`, os do padrão do método):
 | `fechamento_5x2` | avulsos acima do limite, A3/A2 com dias fora do padrão, A1 de sábado demais, efetivo insuficiente |
 | `circuito_espalhado` | os critérios do item 4 |
 | `ponto_borda` | ponto de início ou fim perto demais da borda do polígono (padrão 1 m) |
+| `linha_metodo` | linha da rota entre o máximo do método (padrão 70 m) e os 200 m do órgão; o texto diz em quantas partes iguais dividir |
+| `linha_dupla` | duas linhas do mesmo circuito lado a lado na mesma rua (item 5): deixar uma só, interligada |
 | `parametros` | valor do edital que não vale (fica o padrão) ou valores que não combinam entre si |
 
 Na conferência geral da varrição (com ou sem as regras do método) há mais dois erros que vieram deste plano:
@@ -633,6 +771,8 @@ E estes avisos de polígono:
 | `buraco_outro_turno` | buraco de 0,5 m² ou mais no polígono de um turno, coberto só pelo polígono do outro turno |
 | `furo_vazio` | lugar sem polígono do turno, cercado por um polígono só, pequeno (menos de 1 m²) ou estreito (menos de 20 cm de largura média). O texto diz se é sobra de acerto (menos de 1 mm) ou se pode ser ilha |
 | `vao_entre_vizinhos` | o mesmo entre dois ou mais polígonos do turno, com 2 mm de largura ou mais; o texto diz o vizinho com mais divisa |
+| `parte_solta_sem_rota` | parte do polígono pequena (menos de 50 m²), separada do resto e sem rota do circuito; o texto diz o vizinho do mesmo turno que fica com ela (com metade da borda ou mais) |
+| `rua_cortada_no_no` | rua que segue reta por um nó de 2 ou 3 ruas e troca de circuito nele (item 4) |
 
 E este aviso da quantificação:
 
@@ -657,3 +797,61 @@ Conferido no plano real do P5 (só leitura):
 - o fechamento na 5x2 e na 6x1 dá os mesmos números dos scripts da Reformulação;
 - o aviso de espalhado marca exatamente os mesmos circuitos do script original;
 - o tamanho médio sai "5,78 km".
+
+## 11. Áreas de atuação (modo KM_AREA)
+
+Outro jeito de montar o plano (decisões de 17 a 21/12/2026): em vez de circuitos fixos, cada RA é dividida em
+**áreas de atuação** (circuitos vizinhos juntos), e cada área recebe varredores pelo km de sarjeta dela.
+
+- **Conta** (`varredores_justos()`, `repartir_varredores()`):
+  - varredores de cada área = km de sarjeta por semana dentro do polígono da área ÷ (2,88 × 5);
+  - o total da RA é a soma arredondada, ou o total que o usuário decidir;
+  - o total é repartido pelos maiores restos;
+  - toda área fica com pelo menos 1 varredor e nenhuma acima do teto (3,30): a que passa ganha 1, tirado da área que
+    fica com menos carga sem passar do teto;
+  - se o total não cabe no teto, a conta para e diz o mínimo: aí o usuário decide passar quadras ou mudar o total;
+  - equipes 5x2 da área = Σ (parte do circuito na área × dias por semana) ÷ 5 (`equipes_5x2()`): por equipe, 0,83
+    D1, 1,67 A3, 2,5 A2 ou 5 A1.
+- **Divisa entre áreas:**
+  - é o eixo da rua: as células de cada quadra saem do Voronoi do meio-fio a cada 2 m, e a borda fica no meio da rua;
+  - a quadra vai inteira para a área que tem mais meio-fio nela; o km é contado pela sarjeta dentro do polígono;
+  - sem vão entre áreas: vão que encosta numa área só entra nela; o que encosta em mais de uma é repartido pelo
+    Voronoi das bordas a cada 2 m;
+  - um polígono por região: pedaço cercado vai para o vizinho com mais divisa; tira com menos de 24 m de largura e
+    caco com menos de 1.000 m² vão para o vizinho; pedaço solto que não encosta em ninguém fica;
+  - desenho solto do usuário (um contorno à mão): o pedaço vai para o contorno que cobre 50% ou mais dele; se um 2º
+    contorno cobre 20% ou mais, o pedaço é repartido por quadra.
+- **Ajustar** (decisão de 21/12/2026):
+  - área acima do teto passa ao vizinho a **menor** célula de quadra da divisa que já basta para caber no teto, com
+    folga de 0,1 km por semana (`celula_que_basta()`); a divisa continua no eixo da rua;
+  - se o vizinho passar do teto com isso, ele passa uma quadra adiante, em cadeia. Esse passo a mais tem de ser
+    dito ao usuário, porque ele não pediu;
+  - juntar duas áreas: a área inteira entra na outra, e o varredor dela deixa de existir.
+- **Corte desenhado pelo usuário** (uma linha entre duas áreas; decisão de 21/12/2026):
+  - a linha vira divisa no eixo da rua mais perto; cada quadra vai **inteira** para o lado da linha onde está a maior
+    parte dela (`lado_da_quadra()`);
+  - a ponta solta da linha é esticada até a divisa, até 60 m;
+  - os pedaços entre a divisa antiga e a linha trocam de área;
+  - conferência: pontos a 40 m de cada lado da linha, a cada 10 m (`pontos_do_corte()`), e pelo menos 95% deles na
+    área daquele lado (`corte_confere()`).
+- **Conferência** do modo KM_AREA:
+  - cada área entre o mínimo para não passar do teto e a conta arredondada para cima (`faixa_de_varredores()`);
+  - o total igual ao decidido (sem decisão, a conta arredondada);
+  - nenhum vão entre áreas;
+  - divisa perto do meio-fio (a menos de 1,5 m) em no máximo 2% dela.
+
+## 12. Planejado gerado do meio-fio
+
+Para refazer a rota (planejado), o polígono e os pontos só a partir da sarjeta (decisão de 16/12/2026;
+`PLANEJADO_DO_MEIO_FIO`):
+
+- **Rota no meio da rua:**
+  - pontos a cada 1 m no meio-fio; Voronoi desses pontos;
+  - fica a aresta entre lados opostos da rua, com 2 a 30 m de largura e a até 15 m do meio-fio;
+  - sai o que fica dentro de quadra fechada ou de ilha;
+  - cada aresta vai para os circuitos donos dos dois lados (rua com um meio-fio de cada circuito fica nos dois);
+  - por circuito: simplificar 0,3 m, tirar pedaço solto com menos de 5 m e cortar em partes iguais de até 70 m.
+- **Polígono** = buffer de 10 m da rota.
+- **Pontos** (`inicio_fim_pelas_pontas()`): circuito mais comprido de norte a sul, início na ponta mais ao norte e fim
+  na mais ao sul; senão, início a oeste e fim a leste.
+- **Em aberto** com o usuário: a sobreposição entre polígonos (buffer puro ou cortado) e o endereçamento, que sai vazio.

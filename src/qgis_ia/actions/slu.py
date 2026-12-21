@@ -448,6 +448,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     # ------------------------------------------------ linhas
     precisa_linha = _circuitos_que_precisam(poligonos, grupo, "linha")
     linhas_por_circ = {}
+    linhas_com_fid = []                                # (fid, circuito, linha), para as regras do método
     llin = gdb.layer("st_circuito_planejado")
     if llin is not None and grupo != "demanda":
         cl = _Gdb.campos(llin)
@@ -487,6 +488,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
                          "(Must Be Inside)", **ctx)
             if cod is not None:
                 linhas_por_circ.setdefault(cod, []).append(g)
+                linhas_com_fid.append((fid, cod, g))
                 if desl == 0:
                     varre.append((cod, g))
             geoms.append((fid, cod, g))
@@ -644,7 +646,7 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     resumo_5x2 = None
     if servico == "P5" and regras_varricao and poligonos:
         resumo_5x2 = _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ,
-                                             linhas_por_circ, parametros)
+                                             linhas_por_circ, parametros, linhas_com_fid)
 
     gdb = None
     erros = [i for i in rel.itens if i["nivel"] == "erro"]
@@ -674,8 +676,46 @@ def slu_validar_gdb(gdb_path, servico=None, lote=None, topologia_linhas=True,
     return out
 
 
+def _checa_linhas_do_metodo(rel, poligonos, linhas, par):
+    """Linhas da rota pelo método (16/12/2026): no máximo `linha_max_m` (o órgão aceita até 200 m;
+    acima disso já é erro `comprimento`), e linha dupla (14/12/2026): duas linhas do MESMO
+    circuito lado a lado na mesma rua (varricao_manual.linha_dupla), que viram uma só.
+    linhas = [(fid, circuito, linha OGR)]."""
+    lin = "st_circuito_planejado"
+    maximo = par["linha_max_m"]
+    por_circ = {}
+    for fid, cod, g in linhas or ():
+        if cod not in poligonos or g is None or g.IsEmpty():
+            continue
+        comp = g.Length()
+        if maximo + TOL < comp <= 200 + TOL:
+            n, parte = VM.partes_iguais(comp, maximo)
+            rel.aviso("linha_metodo", f"Linha com {comp:.1f} m: o método divide em {n} partes iguais "
+                      f"de {parte:.1f} m (máx. {VM.texto_valor('linha_max_m', maximo)} m)", lin,
+                      fid=fid, codigo=cod, geom=g)
+        for p in VM.partes(g):
+            pts = p.GetPoints() or []
+            if len(pts) >= 2:
+                x0, x1, y0, y1 = p.GetEnvelope()
+                por_circ.setdefault(cod, []).append((x0, x1, y0, y1, fid, p, pts))
+    dist = VM.LINHA_DUPLA["distancia_m"]
+    for cod, L in sorted(por_circ.items()):
+        L.sort(key=lambda t: t[0])
+        for i, (ax0, ax1, ay0, ay1, fa, ga, pa) in enumerate(L):
+            for bx0, bx1, by0, by1, fb, gb, pb in L[i + 1:]:
+                if bx0 > ax1 + dist:
+                    break
+                if fb == fa or by0 > ay1 + dist or by1 < ay0 - dist:
+                    continue
+                d = VM.linha_dupla(pa, pb)
+                if d:
+                    rel.aviso("linha_dupla", f"Linhas {fa} e {fb} do circuito {cod} lado a lado na mesma "
+                              f"rua ({d['lado_a_lado_m']:.0f} m, a {d['separacao_m']:.1f} m uma da outra): "
+                              "deixar uma só, interligada", lin, fid=fa, codigo=cod, geom=ga)
+
+
 def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_circ,
-                            parametros=None):
+                            parametros=None, linhas_com_fid=None):
     """Regras do método da varrição manual em 5x2 (varricao_manual.py e
     docs/regras-varricao-manual.md), com os valores do edital (parametros; o que faltar fica
     com o padrão do método). Tudo como aviso: são regras da contratada, não do Roteiro do
@@ -728,6 +768,7 @@ def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_ci
                     rel.aviso("ponto_borda", f"Ponto a {d:.2f} m da borda do polígono (mínimo "
                               f"{VM.texto_valor('ponto_borda_m', par['ponto_borda_m'])} m)",
                               "st_circuito_inicio_fim", fid=fid, codigo=cod, geom=g)
+    _checa_linhas_do_metodo(rel, poligonos, linhas_com_fid, par)
     return {"circuitos": r["n"], "media_km_varredor": r["media"],
             "meta_km_varredor": par["media_alvo_km_varredor"], "teto_km_varredor": r["teto"],
             "acima_do_teto": len(r["acima"]),
@@ -1088,8 +1129,9 @@ def _checa_ruas_cortadas(rel, linhas):
 def _checa_partes_soltas(rel, poligonos, linhas_por_circ, area_max=VM.PARTE_SOLTA_M2, perto=0.01):
     """Parte do polígono de um circuito pequena (menos de 50 m²), separada do resto e sem rota dele (nenhuma linha a
     até `perto` m): ninguém a varre. Vai para o vizinho com mais divisa, se ele tem metade da borda dela ou mais
-    (varricao_manual.vizinho_da_parte_solta). Divisa = a borda da parte a até `perto` m do vizinho, de qualquer turno."""
-    todos = [(cod, p["geom"], p["geom"].GetEnvelope()) for cod, p in poligonos.items()]
+    (varricao_manual.vizinho_da_parte_solta). Divisa = a borda da parte a até `perto` m do vizinho do MESMO turno
+    (14/12/2026: a parte não vai para um circuito do outro turno; o circuito só de domingo é um turno à parte)."""
+    todos = [(cod, p["geom"], p["geom"].GetEnvelope(), _turno_do_poligono(p)) for cod, p in poligonos.items()]
     for cod, p in sorted(poligonos.items()):
         g = p["geom"]
         if g.GetGeometryName() != "MULTIPOLYGON" or g.GetGeometryCount() < 2:
@@ -1108,8 +1150,9 @@ def _checa_partes_soltas(rel, poligonos, linhas_por_circ, area_max=VM.PARTE_SOLT
             perimetro = borda.Length()
             caixa = _caixa(ep)
             divisas = {}
-            for c2, g2, e2 in todos:
-                if c2 != cod and _envelopes_cruzam(ep, e2):
+            turno = _turno_do_poligono(p)
+            for c2, g2, e2, t2 in todos:
+                if c2 != cod and t2 == turno and _envelopes_cruzam(ep, e2):
                     perto2 = g2.Intersection(caixa)
                     d = _comprimento(borda.Intersection(perto2.Buffer(perto))) if not perto2.IsEmpty() else 0.0
                     if d > 0:

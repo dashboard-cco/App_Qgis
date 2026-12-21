@@ -144,7 +144,7 @@ def test_valores():
 # ------------------------------------------------------------------ regras
 def test_regras():
     import dimensionamento as DM
-    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 22, "REGRAS = regras() com o padrão")
+    check(VM.REGRAS == VM.regras() and len(VM.REGRAS) == 25, "REGRAS = regras() com o padrão")
     padrao = " ".join(r["descricao"] for r in VM.REGRAS)
     check("o zero da frente não conta" in padrao and "fica em amarelo" in padrao,
           "regra da matrícula na escala nominal (zero da frente; repetida em amarelo)")
@@ -188,6 +188,14 @@ def test_regras():
     t = " ".join(x["descricao"] for x in r)
     check("teto de 3,50 km" in t and "3,00 pelo edital" in t and "até 40 m" in t
           and "× 4,30" in t, "regras com os valores do edital")
+    check("no máximo 70 m" in padrao and "a até 300 m" in padrao and "× 4,42" in padrao
+          and "segue o meio-fio do circuito, não a rota" in padrao
+          and "modo KM_AREA" in padrao and "Toda aba gerada grava o papel A4" in padrao,
+          "regras de 14 a 21/12: linha de 70 m, apoio a 300 m, domingo × 4,42, endereço, KM_AREA, A4")
+    t = " ".join(x["descricao"] for x in VM.regras({"linha_max_m": 60, "apoio_max_m": 250,
+                                                     "domingos_mes": "4,5"}))
+    check("no máximo 60 m" in t and "a até 250 m" in t and "× 4,50" in t,
+          "linha máxima, distância do ponto de apoio e domingos por mês vêm do perfil")
     r = VM.regras({"varredores_por_equipe": 1, "dias_trabalho_semana": 6,
                    "tamanho_medio": "simples"})
     t = " ".join(x["descricao"] for x in r)
@@ -203,7 +211,7 @@ def test_regras():
                 {"dias_trabalho_semana": 6}, {"dias_trabalho_semana": 4},
                 {"tamanho_medio": "simples"}, {"max_avulsos_a3": 2, "turmas_domingo": 4}):
         rr = VM.regras(par)
-        ok = ok and len(rr) == 22 and not any(
+        ok = ok and len(rr) == 25 and not any(
             DM._numero_antes(x["descricao"], "equipes") for x in rr)
     check(ok, "nenhuma combinação escreve '<n> equipes' (o dimensionamento lê esse padrão)")
 

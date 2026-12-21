@@ -466,6 +466,39 @@ def test_ruas_cortadas_e_partes_soltas():
           f"a do 1 vai para o 2, que a cerca: {msgs.get(1)}")
     check("1,00 m²" in msgs.get(4, "") and "nenhum vizinho" in msgs.get(4, ""), f"a do 4 não tem vizinho: {msgs.get(4)}")
 
+    # a parte solta não vai para circuito do outro turno (14/12)
+    noite = dict(poligonos[2], turno="Noturno")
+    rel = slu._Relatorio()
+    slu._checa_partes_soltas(rel, {1: poligonos[1], 2: noite}, linhas)
+    msg = rel.itens[0]["mensagem"] if rel.itens else ""
+    check(len(rel.itens) == 1 and "nenhum vizinho" in msg and "vai para o 2" not in msg,
+          f"vizinho do outro turno não recebe a parte solta: {msg}")
+
+
+def test_linhas_do_metodo():
+    """Regras de 14 e 16/12 nas linhas da rota da varrição manual: no máximo 70 m pelo método (linha_metodo) e
+    duas linhas do mesmo circuito lado a lado na mesma rua (linha_dupla)."""
+    import varricao_manual as VM
+    G = ogr.CreateGeometryFromWkt
+    poligonos = {1: {"geom": G("POLYGON((-10 -10,400 -10,400 10,-10 10,-10 -10))")},
+                 2: {"geom": G("POLYGON((-10 10,400 10,400 30,-10 30,-10 10))")}}
+    linhas = [(1, 1, G("LINESTRING(0 0,85 0)")),           # 85 m: 2 partes de 42,5 m; com a 2 ao lado: dupla
+              (2, 1, G("LINESTRING(0 2,40 2)")),
+              (3, 1, G("LINESTRING(100 0,350 0)")),        # 250 m: já é erro de comprimento, sem aviso do método
+              (4, 2, G("LINESTRING(0 12,60 12)")),         # 60 m de outro circuito, a 10 m: nada
+              (5, 2, G("LINESTRING(100 13,130 13)")),      # mesmo circuito, a 4 m (canteiro): nada
+              (6, 2, G("LINESTRING(100 17,130 17)"))]
+    rel = slu._Relatorio()
+    slu._checa_linhas_do_metodo(rel, poligonos, linhas, VM.parametros(None))
+    achados = sorted((i["regra"], i["fid"]) for i in rel.itens)
+    check(achados == [("linha_dupla", 1), ("linha_metodo", 1)], f"linha de 85 m e linha dupla: {achados}")
+    msgs = {i["regra"]: i["mensagem"] for i in rel.itens}
+    check("2 partes iguais de 42.5 m" in msgs.get("linha_metodo", "") and "Linhas 1 e 2 do circuito 1"
+          in msgs.get("linha_dupla", ""), f"mensagens: {msgs}")
+    rel = slu._Relatorio()
+    slu._checa_linhas_do_metodo(rel, poligonos, linhas, VM.parametros({"linha_max_m": 90}))
+    check([i["regra"] for i in rel.itens] == ["linha_dupla"], "linha_max_m vem dos valores do edital")
+
 
 if __name__ == "__main__":
     test_nomes_do_anexo()
@@ -477,6 +510,7 @@ if __name__ == "__main__":
     test_furos_e_vaos()
     test_km_da_sarjeta()
     test_ruas_cortadas_e_partes_soltas()
+    test_linhas_do_metodo()
     tmp = tempfile.mkdtemp(prefix="qgis_ia_slu_")
     try:
         test_varricao_ponta_a_ponta(tmp)
