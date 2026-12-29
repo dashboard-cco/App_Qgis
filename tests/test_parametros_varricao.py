@@ -394,12 +394,6 @@ def test_conferencia(tmp):
 def test_projetos(tmp):
     import projetos as P
     from unittest import mock
-    vazia = os.path.join(tmp, "proj_vazio")
-    os.makedirs(vazia)
-    d = P.detalhes_sugeridos(P.ler_pasta(vazia), "P5")
-    check(d["parametros"] == VM.padroes("edital"), "P5 sem perfil: padrão do método")
-    check("parametros" not in P.detalhes_sugeridos(P.ler_pasta(vazia), "P6"),
-          "P6 sem valores ajustáveis (ainda)")
     pasta = os.path.join(tmp, "proj_edital")
     os.makedirs(os.path.join(pasta, "App_Qgis", "Contrato"))
     perfil = {"parametros": [
@@ -410,27 +404,23 @@ def test_projetos(tmp):
     with open(os.path.join(pasta, "App_Qgis", "Contrato", "contrato.json"), "w",
               encoding="utf-8") as f:
         json.dump(perfil, f)
-    s = P.parametros_sugeridos(pasta, "P5")
+    s = VM.parametros(P.parametros_do_perfil(P.perfil_do_contrato(pasta), "P5"))
     check(s["teto_km_varredor"] == 3.5 and s["encosta_m"] == 40.0
-          and s["teto_preferido_km_varredor"] == 3.15 and s["semanas_mes"] == 4.33
-          and len(s) == 9, f"sugestão = perfil do contrato + padrão do método ({s})")
+          and s["teto_preferido_km_varredor"] == 3.15 and s["semanas_mes"] == 4.33,
+          f"valores = perfil do contrato + padrão do método ({s})")
     antigo = os.path.join(tmp, "proj_antigo")
     os.makedirs(antigo)
     with open(os.path.join(antigo, "contrato.json"), "w", encoding="utf-8") as f:
         json.dump(perfil, f)
-    check(P.parametros_sugeridos(antigo, "P5")["teto_km_varredor"] == 3.5
+    check(P.perfil_do_contrato(antigo) == perfil
           and os.path.exists(os.path.join(antigo, "contrato.json"))
           and not os.path.exists(os.path.join(antigo, "App_Qgis")),
           "perfil no lugar antigo: lê sem mover nem criar pastas")
     check(P.parametros_do_perfil(perfil, "P1") == {} and P.parametros_do_perfil(perfil, "P5")
           ["teto_km_varredor"] == "3,50", "Criar Todos: ajustes do perfil só na varrição manual")
-    J = P.juntar_parametros
-    check(J({"t": 3.5}, {"t": 3.3}, {"t": 3.3}) == {"t": 3.5}
-          and J({"t": 3.5}, {"t": 3.4}, {"t": 3.3}) == {"t": 3.4}
-          and J({"t": 3.5}, {"t": 3.3}, None) == {"t": 3.3},
-          "ao reabrir: o que o usuário mudou fica; o resto segue o perfil")
-    d = dict(d, pasta_saida=os.path.join(tmp, "saida_p5"), lote=1,
-             parametros=dict(d["parametros"], teto_km_varredor="abc"))
+    d = {"servico": "P5", "lote": 1, "empresa": "", "plano_existente": "", "turnos": ["Diurno"],
+         "validar": True, "textos": {}, "pasta_saida": os.path.join(tmp, "saida_p5"),
+         "parametros": dict(VM.padroes("edital"), teto_km_varredor="abc")}
     check(P.faltando(d) == [], "valor que não vale não impede o plano (a conferência avisa)")
     chamadas = []
     original = P.slu.slu_validar_gdb
@@ -445,73 +435,6 @@ def test_projetos(tmp):
           "criar plano: a conferência recebe os valores do edital")
 
 
-# ------------------------------------------------------------------ janela inicial
-def test_janela(tmp):
-    from qgis.core import QgsApplication
-    from unittest import mock
-    qgs = QgsApplication([], False)
-    qgs.initQgis()
-    import inicio as I
-    import projetos as P
-
-    class Cfg(dict):
-        def value(self, k, padrao=None, **_):
-            return self.get(k, padrao)
-
-        def setValue(self, k, v):
-            self[k] = v
-
-    class Iface:
-        def mainWindow(self):
-            return None
-
-    pasta = os.path.join(tmp, "janela_p5")
-    os.makedirs(pasta)
-    with mock.patch.object(I, "QgsSettings", return_value=Cfg()):
-        jan = I.JanelaInicio(Iface(), abrir_chat=lambda: None, abrir_planos=lambda *a, **k: None)
-        jan.abrir_projeto("P5", pasta)
-        w = jan.wd_param
-        check(jan.gb_param.isVisibleTo(jan) and set(w) == set(VM.padroes("edital")),
-              "Varrição Manual: quadro com os 8 valores do edital")
-        check(abs(w["teto_km_varredor"].value() - 3.3) < 1e-9
-              and w["dias_trabalho_semana"].value() == 5
-              and w["tamanho_medio"].currentData() == "por_dia", "começa no padrão do método")
-        w["teto_km_varredor"].setValue(3.5)
-        w["tamanho_medio"].setCurrentIndex(w["tamanho_medio"].findData("simples"))
-        det = jan._ler_formulario()
-        check(det["parametros"]["teto_km_varredor"] == 3.5
-              and det["parametros"]["tamanho_medio"] == "simples"
-              and det["parametros_base"]["teto_km_varredor"] == 3.3,
-              "o formulário leva os valores e a sugestão de quando salvou")
-        jan._salvar()
-        # o edital é lido depois (perfil com teto 3,60 e semanas 4,30)
-        os.makedirs(os.path.join(pasta, "App_Qgis", "Contrato"), exist_ok=True)
-        with open(os.path.join(pasta, "App_Qgis", "Contrato", "contrato.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"parametros": [
-                {"servico": "P5", "nome": "teto_km_varredor", "valor": "3,60"},
-                {"servico": "P5", "nome": "semanas_mes", "valor": "4,30"}]}, f)
-        jan.abrir_projeto("P5", pasta)
-        check(abs(w["teto_km_varredor"].value() - 3.5) < 1e-9
-              and abs(w["semanas_mes"].value() - 4.3) < 1e-9
-              and w["tamanho_medio"].currentData() == "simples",
-              "reabre: o que o usuário mudou fica, o resto vem do perfil")
-        jan.bt_param_sugeridos.click()
-        check(abs(w["teto_km_varredor"].value() - 3.6) < 1e-9
-              and w["tamanho_medio"].currentData() == "por_dia", "volta à sugestão do perfil")
-        jan.bt_param_padrao.click()
-        check(abs(w["teto_km_varredor"].value() - 3.3) < 1e-9
-              and abs(w["semanas_mes"].value() - 4.33) < 1e-9, "volta ao padrão do método")
-        check(jan.bt_criar.isEnabled(), "pode criar o plano")
-        p6 = os.path.join(tmp, "janela_p6")
-        os.makedirs(p6)
-        jan.abrir_projeto("P6", p6)
-        check(not jan.gb_param.isVisibleTo(jan) and "parametros" not in jan._ler_formulario(),
-              "Varrição Mecanizada: sem o quadro")
-        check(P.carregar_projeto(pasta, "P5")["parametros"]["teto_km_varredor"] == 3.5,
-              "projeto salvo com os valores do edital")
-
-
 if __name__ == "__main__":
     test_valores()
     test_regras()
@@ -524,7 +447,6 @@ if __name__ == "__main__":
         test_perfil()
         test_conferencia(os.path.join(tmp, "conf"))
         test_projetos(tmp)
-        test_janela(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"{TOTAL[0] - len(FALHAS)} PASS, {len(FALHAS)} FAIL")

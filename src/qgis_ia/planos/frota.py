@@ -18,7 +18,7 @@ edital novo (seções "recursos" e "equipes" do perfil).
        se o plano tiver esse campo), vizinhos até 'distancia' metros;
     3. ainda com veículos a mais e sobra no outro turno -> muda circuitos de turno;
     4. com histórico de operação (historico.py): tempo de cada circuito = mediana real; quem
-       recebe tem de caber na jornada do edital (7h20) e circuitos acima dela passam linhas a
+       recebe tem de caber na jornada da escala 5x2 (8h24) e circuitos acima dela passam linhas a
        vizinhos com folga (aliviar). Mostra as horas por dia × veículos do edital × jornada;
     5. desdobrar: a sobra de um equipamento (munk) vira circuitos novos (mistos; no SLU, só de
        contêineres) que saem de uma base (DL), com circuitos inteiros do turno que falta e
@@ -43,6 +43,11 @@ from collections import Counter, defaultdict
 from . import estrutura
 from .checklist import norm
 from .perfil import codigo_valor
+
+try:
+    from .. import escala as ESC
+except ImportError:  # testes: pasta do plugin no sys.path
+    import escala as ESC
 
 TURNOS = ("Diurno", "Noturno")
 DIAS = ("Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo")
@@ -399,10 +404,10 @@ def recursos(p, servicos, lote, nomes=None):
 
 # ================================================================== turnos e jornada
 def turnos_edital(p, servicos):
-    """Horários dos turnos do perfil (seção turnos): [{"turno", "ini", "fim" (minutos),
+    """Horários dos turnos do perfil (seção turnos) já em 5x2 (escala.py): [{"turno", "ini", "fim" (minutos),
     "jornada" (h), "equip" ('' = todos), "obs"}]."""
     out = []
-    for t in p.get("turnos") or []:
+    for t in ESC.turnos(p):
         if servicos and t.get("servico") and t["servico"] not in servicos:
             continue
         ini, fim, jor = _minutos(t.get("inicio")), _minutos(t.get("fim")), _minutos(t.get("jornada"))
@@ -834,12 +839,12 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
     Etapas:
       0. horarios=True: horário de cada circuito = horário do turno no edital (seção turnos);
       1. mudar_turno=True: equipamento que o edital não tem num turno, mas tem com sobra no
-         outro -> o circuito muda de turno (ex.: munk noturno -> diurno, 08h00-16h20);
+         outro -> o circuito muda de turno (ex.: munk noturno -> diurno, 08h00-17h24 na 5x2);
          senão, troca pelo equipamento mais parecido com sobra (substituicoes força/recusa:
          {(codigo, turno): codigo_novo}, "" = não trocar);
       2. veículos acima do edital -> tira circuitos (juntar a um vizinho ou dividir entre
          2-N vizinhos). Com 'historico' (historico.ler), quem recebe tem de caber na jornada
-         (padrão: a do edital, 7h20): tempo = do histórico + o tempo de coleta da parte
+         (padrão: a da escala 5x2, 8h24): tempo = do histórico + o tempo de coleta da parte
          recebida + viagens a mais ao destino;
       3. se ainda sobrar veículo e o outro turno tiver sobra, o circuito muda de turno;
       4. circuitos acima da jornada -> passa linhas a vizinhos com folga (aliviar);
@@ -855,7 +860,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
          da jornada passam linhas do mesmo jeito;
       7. fechar=True: o turno que ainda passa dos veículos do edital fecha com horas a mais —
          tira circuitos e reparte as linhas entre os vizinhos do mesmo turno até 'jornada_max'
-         (padrão 8h50, já com a 2ª viagem). As horas acima da jornada do edital ficam
+         (padrão 8h50, já com a 2ª viagem). As horas acima da jornada ficam
          especificadas por circuito em 'horas_a_mais' (por falta de caminhões).
     so_conteineres: no desdobrar, o circuito novo é só de contêineres (ponto a ponto), sem
     misto — o Roteiro SLU 2026 (item 2.4.3) proíbe circuito misto. None = ligado nos
@@ -887,7 +892,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
             ln.setdefault("dias0", list(c["dias"]))
     gemeas = marcar_gemeas(circ)
     tur = turnos_edital(p, servicos)
-    padrao = jornada or 7 + 20 / 60
+    padrao = jornada or ESC.JORNADA_H
     codigos_plano = {c["codigo"]: c.get("servico", "") for c in circ}
 
     def jfn(eq, t):
@@ -898,6 +903,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
         from .historico import capacidade_viagem
         cap = capacidade_viagem(historico, [c["codigo"] for c in circ])
     estimados = _tempos(circ, historico, cap)
+    com_hist = sum(1 for c in circ if c.get("hist"))        # antes de juntar circuitos
     lim = (cap, jfn) if historico else None
     if historico:
         sem = [c["codigo"] for c in circ if c["t"] is None]
@@ -1152,7 +1158,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
             txt += "sem circuitos vizinhos compatíveis (mesmo turno e dias)."
         nao_coube.append(txt)
     if acima:
-        nao_coube.append(f"Jornada · {len(acima)} circuito(s) ainda acima da jornada do edital"
+        nao_coube.append(f"Jornada · {len(acima)} circuito(s) ainda acima da jornada"
                          + (f" (noturno/turno fechado: acima de {historico_hhmm(jornada_max)})"
                             if fechados else "")
                          + " — sem vizinho com folga para receber as linhas.")
@@ -1168,7 +1174,7 @@ def propor(p, caminho, servicos=None, lote=None, folga=60, mapa=None, metodo="au
             "horas_antes": horas_antes, "horas_depois": horas_depois,
             "historico": ({k: historico[k] for k in ("arquivo", "periodo", "rds")}
                           | {"cap_viagem": round(cap, 1),
-                             "circuitos": sum(1 for c in por_cod.values() if c.get("hist")),
+                             "circuitos": com_hist,
                              "estimados": estimados})
             if historico else None,
             "jornada": round(jornada or (jfn("", "Diurno") if tur else padrao), 4),

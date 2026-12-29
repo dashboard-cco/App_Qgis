@@ -10,7 +10,7 @@ ou, mais simples, uma coluna Circuito/Setor e uma de Peso.
 ler(caminho) -> {"arquivo", "periodo", "rds", "cap_viagem", "circuitos": {código: {...}}}
 por circuito (mediana dos dias): n, trab (h trabalhadas = total - refeição), prod, improd,
 peso (t), viagens, peso_viagem (t por viagem, percentil 90), extra_pct (% dos dias acima
-de 7h20). cap_viagem = carga por viagem de todas as abas (capacidade_viagem() recalcula só
+de 8h24, a da 5x2). cap_viagem = carga por viagem de todas as abas (capacidade_viagem() recalcula só
 para os circuitos do plano).
 
 Sem QGIS (openpyxl): pode ser testado sozinho.
@@ -23,8 +23,13 @@ import statistics
 
 from .checklist import norm
 
-JORNADA_PADRAO = 7 + 20 / 60
-VERSAO_CACHE = 2
+try:
+    from .. import escala as ESC
+except ImportError:  # testes: pasta do plugin no sys.path
+    import escala as ESC
+
+JORNADA_PADRAO = ESC.JORNADA_H
+VERSAO_CACHE = 3                  # 3: jornada da escala 5x2
 
 
 def horas(v):

@@ -3,43 +3,36 @@
 arquivos, aparecem as opções do edital (pagina_edital.py): o que fazer, tamanhos de sarjeta,
 equipamentos.
 
-Aqui ficam também o Criar Todos (botão "Mais opções…") e a página de um projeto só
-(abrir_projeto: um serviço do SLU a partir de uma pasta), que a tela inicial não abre mais.
+Aqui fica também o Criar Todos (botão "Mais opções…").
 """
 import os
 
 from qgis.core import QgsSettings
 from qgis.PyQt.QtCore import Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QFont
-from qgis.PyQt.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
-                                 QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-                                 QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                                 QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-                                 QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTreeWidget,
-                                 QTreeWidgetItem, QVBoxLayout, QWidget)
+from qgis.PyQt.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QFormLayout,
+                                 QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                                 QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                 QWidget)
 
 try:
     from . import criar_todos as CT
     from . import pastas as PA
     from .pagina_edital import FILTRO, CaixaArquivos, PaginaEdital, texto_resultado
     from .planos.barra import BarraLeitura
-    from . import edital_slu as E
     from . import projetos as P
-    from . import varricao_manual as VM
 except ImportError:  # testes: pasta do plugin no sys.path
     import criar_todos as CT
     import pastas as PA
     from pagina_edital import FILTRO, CaixaArquivos, PaginaEdital, texto_resultado
     from planos.barra import BarraLeitura
-    import edital_slu as E
     import projetos as P
-    import varricao_manual as VM
 
 CFG_ULTIMA = "qgis_ia/projetos_ultima_pasta"
 _PAPEL = Qt.ItemDataRole.UserRole
 
 NOME_APP = "App_Qgis"
-PAG_INICIO, PAG_PROJETO, PAG_EDITAL = 0, 1, 2
+PAG_INICIO, PAG_EDITAL = 0, 1
 
 
 def _abrir(caminho):
@@ -91,13 +84,6 @@ class JanelaInicio(QDialog):
         self.iface = iface
         self.abrir_chat = abrir_chat          # função: mostra o assistente (chat)
         self.abrir_planos = abrir_planos      # função(pasta, documentos): Planos do Contrato
-        self.servico = None
-        self.leitura = None
-        self.det = None
-        self._sugestoes = {}
-        self._secao = None
-        self._carregando = False
-        self.textos = {}
         self.setWindowTitle(NOME_APP)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.resize(1000, 780)
@@ -105,7 +91,6 @@ class JanelaInicio(QDialog):
         self.pilha = QStackedWidget()
         lay.addWidget(self.pilha)
         self.pilha.addWidget(self._pagina_inicio())
-        self.pilha.addWidget(self._pagina_projeto())
         self.pagina_edital = PaginaEdital(abrir_planos, rodar=em_segundo_plano,
                                           mais_opcoes=self._mais_opcoes)
         self.pagina_edital.voltar.connect(self._voltar_arquivos)
@@ -144,529 +129,10 @@ class JanelaInicio(QDialog):
         if dlg.analisar():
             dlg.exec()
 
-    # ================================================================ projeto
-    def novo_projeto(self, servico):
-        """Pede a pasta com os arquivos de um serviço."""
-        ini = QgsSettings().value(CFG_ULTIMA, "") or os.path.expanduser("~")
-        p = QFileDialog.getExistingDirectory(
-            self, f"{P.TIPO[servico]['nome']}: escolha a pasta com os arquivos (edital, "
-                  "plano atual .gdb, planilhas…)", ini)
-        if p:
-            self.abrir_projeto(servico, os.path.normpath(p))
-
-    def abrir_projeto(self, servico, pasta):
-        self.servico = servico
-        t = P.TIPO[servico]
-        self.lb_titulo.setText(f"<span style='font-size:16pt'>{t['icone']}</span> "
-                               f"<span style='font-size:14pt; font-weight:600'>{t['nome']}</span>"
-                               f"  <small>({servico} do edital)</small>")
-        self.ed_pasta.setText(pasta)
-        self.pilha.setCurrentIndex(PAG_PROJETO)
-        self._ler(pasta, salvo=P.carregar_projeto(pasta, servico))
-
-    def _pagina_projeto(self):
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        topo = QHBoxLayout()
-        b = QPushButton("← Início")
-        b.clicked.connect(self._voltar)
-        topo.addWidget(b)
-        self.lb_titulo = QLabel()
-        topo.addWidget(self.lb_titulo, 1)
-        lay.addLayout(topo)
-
-        rol = QScrollArea()
-        rol.setWidgetResizable(True)
-        rol.setFrameShape(QFrame.Shape.NoFrame)
-        corpo = QWidget()
-        cl = QVBoxLayout(corpo)
-        rol.setWidget(corpo)
-        lay.addWidget(rol, 1)
-
-        # ---------------------------------------------------------- 1. pasta
-        g = QGroupBox("1. Pasta com os arquivos")
-        gl = QVBoxLayout(g)
-        lin = QHBoxLayout()
-        self.ed_pasta = QLineEdit()
-        self.ed_pasta.setReadOnly(True)
-        lin.addWidget(self.ed_pasta, 1)
-        b = QPushButton("Trocar pasta…")
-        b.clicked.connect(lambda: self.novo_projeto(self.servico))
-        lin.addWidget(b)
-        b = QPushButton("Ler de novo")
-        b.clicked.connect(lambda: self._ler(self.ed_pasta.text(), manter=True))
-        lin.addWidget(b)
-        gl.addLayout(lin)
-        self.arv_arquivos = QTreeWidget()
-        self.arv_arquivos.setHeaderLabels(["Arquivo", "O que tem"])
-        self.arv_arquivos.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self.arv_arquivos.setColumnWidth(0, 330)
-        self.arv_arquivos.setMinimumHeight(170)
-        self.arv_arquivos.itemDoubleClicked.connect(self._abrir_item)
-        gl.addWidget(self.arv_arquivos)
-        cl.addWidget(g)
-
-        # ---------------------------------------------------------- 2. detalhes
-        g = QGroupBox("2. Detalhes do projeto")
-        fl = QFormLayout(g)
-        self.ed_nome = QLineEdit()
-        fl.addRow("Nome do projeto:", self.ed_nome)
-        self.cb_lote = QComboBox()
-        for lote, ras in E.RA_POR_LOTE.items():
-            nomes = ", ".join(E.RA[r] for r in sorted(ras))
-            self.cb_lote.addItem(f"Lote {lote}", lote)
-            self.cb_lote.setItemData(self.cb_lote.count() - 1, nomes,
-                                     Qt.ItemDataRole.ToolTipRole)
-        self.cb_lote.currentIndexChanged.connect(self._mudou_sugestao)
-        fl.addRow("Lote:", self.cb_lote)
-        self.ed_empresa = QLineEdit()
-        self.ed_empresa.setPlaceholderText("nome da empresa (vai no texto do plano)")
-        fl.addRow("Empresa:", self.ed_empresa)
-        lin = QHBoxLayout()
-        self.ck_diurno = QCheckBox("Diurno")
-        self.ck_noturno = QCheckBox("Noturno")
-        for ck in (self.ck_diurno, self.ck_noturno):
-            ck.toggled.connect(self._mudou_sugestao)
-            lin.addWidget(ck)
-        lin.addStretch()
-        fl.addRow("Turnos:", lin)
-        self.cb_plano = QComboBox()
-        self.cb_plano.currentIndexChanged.connect(self._mudou_sugestao)
-        fl.addRow("Plano de partida:", self.cb_plano)
-        lin = QHBoxLayout()
-        self.ed_saida = QLineEdit()
-        self.ed_saida.textChanged.connect(self._conferir)
-        lin.addWidget(self.ed_saida, 1)
-        b = QPushButton("Escolher…")
-        b.clicked.connect(self._escolher_saida)
-        lin.addWidget(b)
-        fl.addRow("Salvar o plano em:", lin)
-        self.ck_validar = QCheckBox("Conferir o plano com as regras do edital ao criar")
-        self.ck_validar.setChecked(True)
-        fl.addRow("", self.ck_validar)
-        fl.addRow(self._quadro_parametros())
-
-        lin = QHBoxLayout()
-        self.cb_secao = QComboBox()
-        self.cb_secao.currentIndexChanged.connect(self._trocar_secao)
-        lin.addWidget(self.cb_secao, 1)
-        b = QPushButton("Refazer sugestões")
-        b.setToolTip("Preenche de novo as seções vazias com o que foi lido da pasta")
-        b.clicked.connect(lambda: self._aplicar_sugestoes(sobrescrever=False))
-        lin.addWidget(b)
-        fl.addRow("Texto do plano:", lin)
-        self.ed_secao = QPlainTextEdit()
-        self.ed_secao.setMinimumHeight(110)
-        self.ed_secao.textChanged.connect(self._texto_editado)
-        fl.addRow("", self.ed_secao)
-        self.lb_falta = QLabel()
-        self.lb_falta.setWordWrap(True)
-        fl.addRow("", self.lb_falta)
-        cl.addWidget(g)
-
-        # ---------------------------------------------------------- 3. criar
-        g = QGroupBox("3. Criar o plano")
-        gl = QVBoxLayout(g)
-        lin = QHBoxLayout()
-        self.bt_criar = QPushButton("Criar plano")
-        f = QFont()
-        f.setBold(True)
-        f.setPointSize(11)
-        self.bt_criar.setFont(f)
-        self.bt_criar.setMinimumHeight(36)
-        self.bt_criar.clicked.connect(self._criar)
-        lin.addWidget(self.bt_criar)
-        self.bt_contrato = QPushButton("Ler o edital com IA / frota e equipe…")
-        self.bt_contrato.setToolTip("Abre os Planos do Contrato com esta pasta e os documentos "
-                                    "encontrados (perfil do edital, checklist, frota e equipe)")
-        self.bt_contrato.clicked.connect(self._planos_contrato)
-        self.bt_contrato.setEnabled(bool(self.abrir_planos))
-        lin.addWidget(self.bt_contrato)
-        lin.addStretch()
-        self.bt_pasta_saida = QPushButton("Abrir pasta do plano")
-        self.bt_pasta_saida.setEnabled(False)
-        self.bt_pasta_saida.clicked.connect(lambda: _abrir(self._pasta_plano))
-        lin.addWidget(self.bt_pasta_saida)
-        gl.addLayout(lin)
-        self.lb_resultado = QLabel()
-        self.lb_resultado.setWordWrap(True)
-        gl.addWidget(self.lb_resultado)
-        self.lista_saida = QListWidget()
-        self.lista_saida.setMaximumHeight(120)
-        self.lista_saida.itemDoubleClicked.connect(lambda it: _abrir(it.data(_PAPEL)))
-        gl.addWidget(self.lista_saida)
-        cl.addWidget(g)
-        self._pasta_plano = ""
-        return w
-
-    def _quadro_parametros(self):
-        """Valores do edital da varrição manual (grupo 'edital' de varricao_manual.PARAMETROS):
-        cada edital pede valores diferentes."""
-        self.gb_param = QGroupBox("Valores do edital (varrição manual)")
-        pl = QFormLayout(self.gb_param)
-        self.wd_param = {}
-        for p in VM.PARAMETROS:
-            if p["grupo"] != "edital":
-                continue
-            if p["tipo"] == "opcao":
-                w = QComboBox()
-                for op in p["opcoes"]:
-                    w.addItem(VM.OPCOES_TAMANHO_MEDIO.get(op, op), op)
-            elif p["tipo"] == "inteiro":
-                w = QSpinBox()
-                w.setRange(p["minimo"] or 0, p["maximo"] or 99)
-            else:
-                w = QDoubleSpinBox()
-                w.setDecimals(2)
-                w.setRange(0.01, 999.0)
-                w.setSingleStep(0.05)
-            if p["unidade"] and p["tipo"] != "opcao":
-                w.setSuffix(" " + p["unidade"])
-            w.setToolTip(p["ajuda"])
-            self.wd_param[p["nome"]] = w
-            pl.addRow(p["rotulo"] + ":", w)
-        lin = QHBoxLayout()
-        b = self.bt_param_sugeridos = QPushButton("Valores sugeridos")
-        b.setToolTip("Volta aos valores do perfil do contrato (seção parâmetros) e, no que o "
-                     "edital não diz, ao padrão do método")
-        b.clicked.connect(lambda: self._mostrar_parametros(getattr(self, "_param_base", {})))
-        lin.addWidget(b)
-        b = self.bt_param_padrao = QPushButton("Padrão do método")
-        b.setToolTip("Valores do método da varrição manual (lote de referência)")
-        b.clicked.connect(lambda: self._mostrar_parametros(VM.padroes("edital")))
-        lin.addWidget(b)
-        lin.addStretch()
-        pl.addRow("", lin)
-        lb = QLabel("<small>Cada edital pede valores diferentes: o que o edital não diz fica "
-                    "com o padrão do método. Valem na conferência do plano. Os limites do "
-                    "método (distâncias, circuitos avulsos) ficam no perfil do contrato (seção "
-                    "parâmetros).</small>")
-        lb.setWordWrap(True)
-        pl.addRow("", lb)
-        self.gb_param.setVisible(False)
-        return self.gb_param
-
-    def _mostrar_parametros(self, valores):
-        par = VM.parametros(valores)
-        for nome, w in self.wd_param.items():
-            if isinstance(w, QComboBox):
-                w.setCurrentIndex(max(w.findData(par[nome]), 0))
-            else:
-                w.setValue(par[nome])
-
-    def _parametros_formulario(self):
-        out = dict(getattr(self, "_param_det", None) or {})   # os do método vindos do perfil
-        for nome, w in self.wd_param.items():
-            if isinstance(w, QComboBox):
-                out[nome] = w.currentData()
-            elif isinstance(w, QDoubleSpinBox):
-                out[nome] = round(w.value(), 2)
-            else:
-                out[nome] = int(w.value())
-        return out
-
-    # ---------------------------------------------------------------- leitura
-    def _ler(self, pasta, salvo=None, manter=False):
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            self.leitura = P.ler_pasta(pasta)
-        finally:
-            QApplication.restoreOverrideCursor()
-        self._mostrar_arquivos()
-        sug = P.detalhes_sugeridos(self.leitura, self.servico)
-        # valores do edital: o que o usuário mudou fica; o resto segue o perfil de agora
-        base_antiga = getattr(self, "_param_base", None)
-        if manter and self.det:
-            det = self._ler_formulario()
-            if "parametros" in sug:
-                det["parametros"] = P.juntar_parametros(sug["parametros"],
-                                                        det.get("parametros"), base_antiga)
-        elif salvo:
-            det = dict(sug, **salvo)
-            if "parametros" in sug:
-                det["parametros"] = P.juntar_parametros(sug["parametros"],
-                                                        salvo.get("parametros"),
-                                                        salvo.get("parametros_base"))
-        else:
-            det = sug
-        self._param_base = dict(sug.get("parametros") or {})
-        self._preencher(det)
-        self.lista_saida.clear()
-        self.lb_resultado.setText("")
-        self.bt_pasta_saida.setEnabled(False)
-
-    def _mostrar_arquivos(self):
-        a = self.arv_arquivos
-        a.clear()
-        L = self.leitura
-
-        def grupo(titulo, n):
-            g = QTreeWidgetItem(a, [f"{titulo} ({n})", ""])
-            f = g.font(0)
-            f.setBold(True)
-            g.setFont(0, f)
-            g.setExpanded(True)
-            return g
-
-        g = grupo("📄 Documentos", len(L["documentos"]))
-        for c in L["documentos"]:
-            it = QTreeWidgetItem(g, [os.path.relpath(c, L["pasta"]),
-                                     f"{os.path.getsize(c) / 1e6:.1f} MB"])
-            it.setData(0, _PAPEL, c)
-            it.setToolTip(0, c)
-        g = grupo("🗺 Planos e camadas", len(L["bancos"]))
-        for b in L["bancos"]:
-            if b["erro"]:
-                det = f"⚠ {b['erro']}"
-            else:
-                partes = []
-                if b["servico"]:
-                    partes.append(f"{b['servico']} {E.SERVICOS[b['servico']]['nome']}"
-                                  + (f", lote {b['lote']}" if b["lote"] else ""))
-                if b["circuitos"]:
-                    partes.append(f"{b['circuitos']} circuitos")
-                if b["turnos"]:
-                    partes.append(", ".join(f"{n} {k.lower()}" for k, n in b["turnos"].items()))
-                if b["km_linhas"]:
-                    partes.append(f"{b['km_linhas']:.0f} km de vias")
-                if not partes:
-                    partes.append(", ".join(f"{c['nome']} ({c['feicoes']})"
-                                            for c in b["camadas"][:4]))
-                det = " · ".join(partes)
-            it = QTreeWidgetItem(g, [os.path.relpath(b["caminho"], L["pasta"]), det])
-            it.setData(0, _PAPEL, b["caminho"])
-            it.setToolTip(1, "\n".join(f"{c['nome']}: {c['feicoes']}" for c in b["camadas"]))
-            if b["servico"] == self.servico:
-                f = it.font(0)
-                f.setBold(True)
-                it.setFont(0, f)
-        g = grupo("📊 Planilhas", len(L["planilhas"]))
-        for c in L["planilhas"]:
-            it = QTreeWidgetItem(g, [os.path.relpath(c, L["pasta"]), ""])
-            it.setData(0, _PAPEL, c)
-        if L["outros"]:
-            QTreeWidgetItem(a, [f"Outros arquivos ({L['outros']})", "não usados"])
-
-    def _abrir_item(self, it, _col):
-        c = it.data(0, _PAPEL)
-        if c and os.path.exists(c):
-            _abrir(c if not c.lower().endswith(".gdb") else os.path.dirname(c))
-
-    # ---------------------------------------------------------------- formulário
-    def _preencher(self, det):
-        self._carregando = True
-        self.det = det
-        self.ed_nome.setText(det.get("nome") or "")
-        i = self.cb_lote.findData(int(det.get("lote") or 1))
-        self.cb_lote.setCurrentIndex(max(i, 0))
-        self.ed_empresa.setText(det.get("empresa") or "")
-        tur = det.get("turnos") or []
-        self.ck_diurno.setChecked("Diurno" in tur)
-        self.ck_noturno.setChecked("Noturno" in tur)
-        self.cb_plano.clear()
-        self.cb_plano.addItem("Criar plano novo, vazio, no padrão do edital", "")
-        for b in self.leitura["bancos"]:
-            if b["erro"] or not b["caminho"].lower().endswith(".gdb"):
-                continue
-            rot = os.path.basename(b["caminho"])
-            if b["circuitos"]:
-                rot += f" — {b['circuitos']} circuitos"
-            if b["servico"] and b["servico"] != self.servico:
-                rot += f" (é {E.SERVICOS[b['servico']]['nome']})"
-            self.cb_plano.addItem("Usar o plano atual: " + rot, b["caminho"])
-        pe = det.get("plano_existente") or ""
-        i = self.cb_plano.findData(pe)
-        if i < 0 and pe:
-            self.cb_plano.addItem("Usar o plano atual: " + pe, pe)
-            i = self.cb_plano.count() - 1
-        self.cb_plano.setCurrentIndex(max(i, 0))
-        self.ed_saida.setText(det.get("pasta_saida") or "")
-        self.ck_validar.setChecked(det.get("validar", True))
-        tem_param = self.servico in P.SERVICOS_COM_PARAMETROS
-        self.gb_param.setVisible(tem_param)
-        self._param_det = dict(det.get("parametros") or {}) if tem_param else {}
-        if tem_param:
-            self._mostrar_parametros(self._param_det)
-        self.textos = dict(det.get("textos") or {})
-        self._sugestoes = P.textos_sugeridos(self.servico, self.cb_lote.currentData(),
-                                             self._turnos(), self._banco_escolhido())
-        self.cb_secao.blockSignals(True)
-        self.cb_secao.clear()
-        for titulo, orient in E.SECOES_DOCX:
-            self.cb_secao.addItem(titulo, titulo)
-            self.cb_secao.setItemData(self.cb_secao.count() - 1, orient,
-                                      Qt.ItemDataRole.ToolTipRole)
-        self.cb_secao.blockSignals(False)
-        self._secao = None
-        self._carregando = False
-        self.cb_secao.setCurrentIndex(0)
-        self._trocar_secao()
-        self._conferir()
-
-    def _turnos(self):
-        return [t for t, ck in (("Diurno", self.ck_diurno), ("Noturno", self.ck_noturno))
-                if ck.isChecked()]
-
-    def _banco_escolhido(self):
-        c = self.cb_plano.currentData()
-        for b in (self.leitura or {}).get("bancos", []):
-            if b["caminho"] == c:
-                return b
-        return None
-
-    def _mudou_sugestao(self, *_):
-        """Lote, turno ou plano mudou: atualiza as seções que ainda estão com a sugestão."""
-        if getattr(self, "_carregando", False) or not self.servico:
-            return
-        self._guardar_secao()
-        nova = P.textos_sugeridos(self.servico, self.cb_lote.currentData(), self._turnos(),
-                                  self._banco_escolhido())
-        for k in set(nova) | set(self._sugestoes):
-            atual = (self.textos.get(k) or "").strip()
-            if not atual or atual == (self._sugestoes.get(k) or "").strip():
-                self.textos[k] = nova.get(k, "")
-        self._sugestoes = nova
-        self._secao = None
-        self._trocar_secao()
-        self._conferir()
-
-    def _aplicar_sugestoes(self, sobrescrever=False):
-        self._guardar_secao()
-        for k, v in self._sugestoes.items():
-            if sobrescrever or not (self.textos.get(k) or "").strip():
-                self.textos[k] = v
-        self._secao = None
-        self._trocar_secao()
-
-    def _guardar_secao(self):
-        if self._secao:
-            self.textos[self._secao] = self.ed_secao.toPlainText()
-
-    def _trocar_secao(self, *_):
-        self._guardar_secao()
-        self._secao = None
-        k = self.cb_secao.currentData()
-        self.ed_secao.blockSignals(True)
-        self.ed_secao.setPlainText(self.textos.get(k, "") if k else "")
-        orient = dict(E.SECOES_DOCX).get(k, "")
-        self.ed_secao.setPlaceholderText(f"Vazio: no texto fica \"[Preencher: {orient}]\"")
-        self.ed_secao.blockSignals(False)
-        self._secao = k
-        self._marcar_secoes()
-
-    def _texto_editado(self):
-        self._guardar_secao()
-        self._marcar_secoes()
-
-    def _marcar_secoes(self):
-        for i in range(self.cb_secao.count()):
-            k = self.cb_secao.itemData(i)
-            ok = bool((self.textos.get(k) or "").strip())
-            self.cb_secao.setItemText(i, ("✔ " if ok else "○ ") + k)
-
-    def _escolher_saida(self):
-        p = QFileDialog.getExistingDirectory(self, "Salvar o plano em",
-                                             self.ed_saida.text() or self.ed_pasta.text())
-        if p:
-            self.ed_saida.setText(os.path.normpath(p))
-
-    def _ler_formulario(self):
-        self._guardar_secao()
-        d = {
-            "servico": self.servico,
-            "nome": self.ed_nome.text().strip(),
-            "lote": self.cb_lote.currentData(),
-            "empresa": self.ed_empresa.text().strip(),
-            "turnos": self._turnos(),
-            "plano_existente": self.cb_plano.currentData() or "",
-            "pasta_saida": self.ed_saida.text().strip(),
-            "validar": self.ck_validar.isChecked(),
-            "textos": dict(self.textos),
-        }
-        if self.servico in P.SERVICOS_COM_PARAMETROS:
-            d["parametros"] = self._parametros_formulario()
-            # a sugestão de agora: ao reabrir, só o que o usuário mudou ganha do perfil
-            d["parametros_base"] = dict(getattr(self, "_param_base", None) or {})
-        return d
-
-    def _conferir(self, *_):
-        if getattr(self, "_carregando", False):
-            return
-        falta = P.faltando(self._ler_formulario())
-        n = sum(1 for k, _ in E.SECOES_DOCX if (self.textos.get(k) or "").strip())
-        txt = f"Texto: {n} de {len(E.SECOES_DOCX)} seções preenchidas (as vazias ficam para " \
-              "completar no .docx)."
-        if falta:
-            txt = f"<span style='color:#c00'>Falta informar: {', '.join(falta)}.</span><br>" + txt
-        self.lb_falta.setText(f"<small>{txt}</small>")
-        self.bt_criar.setEnabled(not falta)
-
-    # ---------------------------------------------------------------- ações
-    def _salvar(self):
-        if not self.servico or not self.ed_pasta.text():
-            return
-        try:
-            P.salvar_projeto(self.ed_pasta.text(), self._ler_formulario())
-        except OSError:
-            pass
-
-    def _voltar(self):
-        self._salvar()
-        self.pilha.setCurrentIndex(PAG_INICIO)
-
-    def _criar(self):
-        det = self._ler_formulario()
-        self._salvar()
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            r = P.criar_plano(det)
-        except Exception as e:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "Criar plano", str(e))
-            return
-        QApplication.restoreOverrideCursor()
-        self._pasta_plano = r["pasta"]
-        self.bt_pasta_saida.setEnabled(True)
-        self.lista_saida.clear()
-        for k, c in r["arquivos"].items():
-            it = QListWidgetItem(f"{P.nome_arquivo(k)} — {os.path.basename(c)}")
-            it.setData(_PAPEL, c if not c.lower().endswith(".gdb") else os.path.dirname(c))
-            it.setToolTip(c)
-            self.lista_saida.addItem(it)
-        linhas = [f"<b>✅ Plano criado</b> em {r['pasta']}."]
-        if r.get("aviso"):
-            linhas.append(r["aviso"])
-        v = r.get("validacao")
-        if v and "falhou" in v:
-            linhas.append(f"⚠ A conferência não rodou: {v['falhou']}")
-        elif v:
-            cor = "#080" if not v["erros"] else "#c60"
-            linhas.append(f"<span style='color:{cor}'>Conferência: {v['circuitos']} circuitos, "
-                          f"{v['erros']} erros, {v['avisos']} avisos</span> (detalhes na "
-                          "planilha de conferência).")
-            aj = v.get("parametros_ajustados") or {}
-            if aj:
-                linhas.append("Valores do edital na conferência: " + "; ".join(
-                    f"{VM.PARAMETRO[k]['rotulo']} {VM.texto_valor(k, x)}"
-                    for k, x in aj.items() if k in VM.PARAMETRO) + ".")
-        pend = r.get("secoes_docx_a_preencher") or []
-        if pend:
-            linhas.append(f"Texto: {len(pend)} seção(ões) ficaram para completar no .docx: "
-                          + ", ".join(pend) + ".")
-        self.lb_resultado.setText("<br>".join(linhas))
-
-    def _planos_contrato(self):
-        if self.abrir_planos:
-            self._salvar()
-            self.abrir_planos(self.ed_pasta.text(), list((self.leitura or {}).get("documentos", [])))
-
     def closeEvent(self, ev):
-        if self.pilha.currentIndex() == PAG_PROJETO:
-            self._salvar()
-        elif self.pilha.currentIndex() == PAG_EDITAL:
+        if self.pilha.currentIndex() == PAG_EDITAL:
             self.pagina_edital.guardar()
         super().closeEvent(ev)
-
 
 
 # ====================================================================== criar todos
@@ -745,7 +211,7 @@ class DialogoCriarTodos(QDialog):
         self.bt_ocr.setVisible(False)
         lin.addWidget(self.bt_ocr)
         self.bt_dim = QPushButton("📐 Dimensionamento")
-        self.bt_dim.setToolTip("Antes de criar: frota, frequência e jornada do edital → nº de "
+        self.bt_dim.setToolTip("Antes de criar: frota e frequência do edital, jornada da 5x2 → nº de "
                                "circuitos → divisão pelos bairros (dá para mudar os valores)")
         self.bt_dim.clicked.connect(lambda: self.dimensionamento())
         lin.addWidget(self.bt_dim)

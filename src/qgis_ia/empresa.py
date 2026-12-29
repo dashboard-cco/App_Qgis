@@ -13,6 +13,11 @@ import os
 import re
 import unicodedata
 
+try:
+    from . import escala as ESC
+except ImportError:  # testes: pasta do plugin no sys.path
+    import escala as ESC
+
 NOME = "planilha_modelo_empresa"
 CAMPOS_EMPRESA = ("Razão social", "CNPJ", "Endereço", "Fundação", "Capital social",
                   "Preposto", "Responsável técnico", "Telefone", "E-mail")
@@ -359,15 +364,23 @@ def textos(p, servico, lote, sigla, turnos, emp, titulos):
         elif k == "pessoal":
             ps = [x for x in emp.get("pessoal") or []
                   if (not x.get("servico") or x["servico"] == servico)
-                  and (not x.get("lote") or str(x["lote"]) == str(lote))] \
-                or pessoal_do_edital(p, servico, lote)
+                  and (not x.get("lote") or str(x["lote"]) == str(lote))]
+            do_edital = not ps
+            ps = ps or pessoal_do_edital(p, servico, lote)
             txt = "\n".join(f"{x['funcao']}: {x['quantidade']}"
                             + (f" ({x['turno'].lower()})" if x.get("turno") else "") for x in ps)
+            domingo = any(r.get("domingo") for r in p.get("recursos") or []
+                          if r.get("servico") == servico and r.get("categoria") == "pessoal")
+            txt += "\n" + ESC.texto_pessoal(ps, domingo, ESC.seg_a_sex(p, servico))
+            obs = ESC.texto_observacoes(p, servico, do_edital) if ps else ""
+            txt += f"\n{obs}" if obs else ""
         elif k == "horarios":
-            tur = [x for x in p.get("turnos") or [] if x.get("servico") == servico
+            tur = [x for x in ESC.turnos(p) if x.get("servico") == servico
                    and x.get("nome") in turnos and not x.get("equipamento")]
             txt = "\n".join(f"Turno {x['nome'].lower()}: {x['inicio']} às {x['fim']} "
                             f"(jornada {x['jornada']})." for x in tur)
+            if txt:
+                txt += f"\n{ESC.frase()}."
         elif k == "contatos":
             cs = emp.get("contatos") or []
             linhas = [f"{c['funcao']}: {c['nome']}" + (f" — {c['telefone']}" if c["telefone"] else "")
@@ -386,8 +399,8 @@ def textos(p, servico, lote, sigla, turnos, emp, titulos):
             txt = "\n".join(f"{x['tipo']}: {x['nome']}" + (f" — {x['endereco']}" if x["endereco"]
                                                            else "") for x in ls if x.get("nome"))
         elif k == "servico" and serv:
-            txt = f"{serv.get('nome', '')}" + (f", {serv['frequencia']}" if serv.get("frequencia")
-                                               else "") + "."
+            freq = "de segunda a sexta" if ESC.seg_a_sex(p, servico) else serv.get("frequencia")
+            txt = f"{serv.get('nome', '')}" + (f", {freq}" if freq else "") + "."
         if txt.strip():
             out[t] = txt.strip()
     return out

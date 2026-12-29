@@ -408,6 +408,23 @@ def analisar(pasta, progresso=None, cancelado=None, arquivos=None, plano_atual=N
                  "edital (veículos com código, pessoal, procedimentos de cada serviço, locais e "
                  "funções responsáveis). Depois complete os dados da empresa e salve.",
                  acao="empresa")
+    ESC = _mod_raiz("escala")
+    outra = ESC.outra_escala(p)
+    if outra:
+        problema(ATENCAO, "escala_5x2", "O edital traz " + " e ".join(outra),
+                 f"Os planos saem em 5x2 ({ESC.HORAS_SEMANA:.0f} h por semana, "
+                 f"{ESC.texto_jornada()} por dia), com folguistas para cobrir as folgas.",
+                 f"Os planos saem em 5x2, com {ESC.texto_jornada()} por dia: confirme com o órgão "
+                 "os novos horários dos turnos.")
+    obs = {}
+    for c in sorted({c for x in A["planos"] for c in x.get("servicos") or [x["servico"]]}):
+        for o in ESC.observacoes(p, c):
+            obs.setdefault(o, []).append(c)
+    if obs:
+        problema(ATENCAO, "edital_nao_claro", "O edital não deixa tudo claro",
+                 "A observação vai também no texto do plano.",
+                 " ".join(f"{o} ({', '.join(cs)})" for o, cs in obs.items())
+                 + " Confirme com o órgão.")
     com_base = [x["id"] for x in A["planos"] if x["plano_existente"]
                 and any(r.get("servico") == x["servico"] and r.get("categoria") == "equipamento"
                         for r in p.get("recursos") or [])]
@@ -896,7 +913,9 @@ def _criar_slu(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist, limite
            "validar": validar and bool(pe), "corrigir": corrigir, "textos": textos,
            # valores que o edital pede para o método (perfil, seção parametros)
            "parametros": {**P.parametros_do_perfil(p, s),
-                          **((A.get("_parametros") or {}).get(s) or {})},
+                          **((A.get("_parametros") or {}).get(s) or {}),
+                          **({"dias_varricao_semana": 5} if s in P.SERVICOS_COM_PARAMETROS and
+                             _mod_raiz("escala").seg_a_sex(p, s) else {})},
            "fazer": pl.get("fazer") or {}}
     out = P.criar_plano(det, carregar=False,
                         limite_df=limite if E.SERVICOS[s]["grupo"] == "demanda" else None)
@@ -1093,7 +1112,9 @@ def servicos_setorizaveis(A, ids=None):
 
 
 def dimensionamento_salvo(pasta):
-    return escolhas(pasta).get("dimensionamento") or {}
+    DM = _mod_raiz("dimensionamento")
+    return {k: DM.atualizar_salvo(v)
+            for k, v in (escolhas(pasta).get("dimensionamento") or {}).items()}
 
 
 def guardar_dimensionamento(pasta, params):
@@ -1105,7 +1126,7 @@ def parametros(A, servico, lote):
     DM = _mod_raiz("dimensionamento")
     salvo = dimensionamento_salvo(A["pasta"]).get(f"{servico}|{lote}")
     if salvo:
-        return DM.converter(salvo)
+        return DM.dias_escolhidos(DM.converter(salvo), A["perfil"], servico)
     if "_qtds" not in A:
         A["_qtds"] = DM.quantidades_edital(A["pasta"])
     return DM.padrao(A["perfil"], servico, lote, qtds=A["_qtds"])
@@ -1136,7 +1157,7 @@ def dimensionar(A, ids=None, municipio=None, uf=None, params=None, baixar=True, 
         par = (params or {}).get(chave) or parametros(A, c, lote)
         if not par:
             continue
-        par = DM.converter(par)
+        par = DM.dias_escolhidos(DM.converter(par), p, c)
         item = {"chave": chave, "servico": c, "lote": lote, "nome": nome, "par": par,
                 "conta": DM.resumo_parametros(par), "plano": None}
         if T is not None:

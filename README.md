@@ -30,6 +30,28 @@ escolhas ficam em `criar_todos.json`, só no que difere do edital; o perfil lido
 (`contrato.json`) **nunca muda** com elas. Se a leitura falhar ou for cancelada, volta a
 anterior. **Mais opções…** abre o *Criar Todos*, com as mesmas escolhas.
 
+### Escala 5x2 em todos os editais
+
+Todos os planos saem em **5x2** ([decisão de 29/12/2026](docs/decision-2026-12-29-escala-5x2.md)):
+cada pessoa trabalha 5 dias e folga 2 por semana, 42 h por semana, **8h24 por dia**.
+
+- O **serviço continua nos dias que o edital pede** (ex.: segunda a sábado). As quantidades de
+  pessoal do edital são os postos de cada dia, e as folgas são cobertas por **folguistas: 1 para
+  cada 5 postos**, por função e turno. A tela e o texto do plano mostram os folguistas e o total.
+- **Horários:** mesmo início e mesmo intervalo do edital, com a jornada de 8h24
+  (ex.: 06:00 às 14:20 vira 06:00 às 15:24). Quando o edital traz outra jornada ou escala, o app
+  avisa para confirmar com o órgão.
+- **Varrição de segunda a sexta (opção):** a caixa *Fazer a varrição de segunda a sexta*, na tela do
+  edital, vale para a manual e a mecanizada (menos a de feiras). Todos folgam no sábado e no
+  domingo, sem folguistas: 5 dias por semana, 22 por mês. D1 = segunda a sexta; A3 (seg/qua/sex) + A2
+  (ter/qui) fecham a semana de uma equipe; A1 = um circuito por dia. Sem marcar, valem os dias do edital. Os
+  circuitos de um plano já existente não mudam de dia.
+- **Edital que não é claro** (dias da varrição, pessoal por dia ou total): o app avisa e escreve uma
+  observação no texto do plano, dizendo como fez.
+- Vale no dimensionamento dos circuitos, na adequação da frota, nos circuitos de contêineres, nos
+  textos (também nos redigidos pelo Claude) e na conferência da varrição manual. As regras ficam
+  em `escala.py`; o perfil lido do edital não muda.
+
 **Criar Todos** (botão *Mais opções…*) serve para **qualquer licitação**, mesmo que só exista
 o edital.
 
@@ -178,25 +200,25 @@ contrato pede, a partir do edital e das especificações técnicas:
      vizinhos (mesmo equipamento, turno e dias);
    - com o **histórico de operação** (planilha de RDs, ex.: `TabelaPadrão.xlsx`: tempo total,
      refeição, produtivo/improdutivo e peso/setor por viagem), cada circuito tem o seu tempo
-     real (mediana) e a **jornada do edital (7h20)** vira limite: quem recebe linhas tem de
+     real (mediana) e a **jornada da escala 5x2 (8h24)** vira limite: quem recebe linhas tem de
      caber nela (tempo de coleta da parte recebida + viagens a mais ao destino) e circuitos
      acima dela passam linhas a vizinhos com folga. Mostra as **horas por dia** que o plano
-     precisa × veículos do edital × 7h20, e o que ainda falta;
+     precisa × veículos do edital × 8h24, e o que ainda falta;
    - **passar para outro equipamento** os circuitos que você escolher (ex.: o munk da DL Sul
      faz o Noroeste, circuito misto);
    - **desdobrar**: a sobra de munk do edital vira **circuitos novos mistos** (semienterrado +
      porta a porta) que saem da base escolhida (ex.: DL Sobradinho). Eles recebem circuitos
      inteiros do turno que falta (noturno → dia) e a parte acima da jornada dos circuitos da
-     base, até 7h20 e só nos dias em que o munk sobra. O código novo segue o padrão do plano
+     base, até 8h24 e só nos dias em que o munk sobra. O código novo segue o padrão do plano
      (ex.: 18 + região + nº);
    - **redimensionar ao máximo** (padrão): o que ainda passa do edital tira circuitos inteiros
-     repartindo as linhas entre até 8 vizinhos a até 5 km, enchendo cada um até 7h20 —
+     repartindo as linhas entre até 8 vizinhos a até 5 km, enchendo cada um até 8h24 —
      primeiro no mesmo turno, depois no outro turno —, e os circuitos acima da jornada
      passam linhas do mesmo jeito;
    - **fechar a frota com horas a mais** (opcional, ex.: até 8h50): o turno que ainda passa
      dos veículos do edital fecha no número do edital — os circuitos tirados são repartidos
      entre os vizinhos (já com a 2ª viagem ao destino) e um equilíbrio passa linhas do mais
-     carregado ao vizinho até baixar o maior tempo. As horas acima de 7h20 ficam
+     carregado ao vizinho até baixar o maior tempo. As horas acima de 8h24 ficam
      **especificadas por circuito** (aba *Horas a mais*: início, término real, horas a mais,
      viagens — "falta de caminhões") e o término real é gravado na cópia;
    - **pontos para levar ao órgão**: o que não coube (horas que faltam por dia, veículos e
@@ -252,4 +274,5 @@ No QGIS: *Complementos → Gerenciar e instalar complementos → Instalar a part
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_varricao_manual.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_parametros_varricao.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_decisoes.py
+"C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_escala.py
 ```

@@ -17,6 +17,7 @@ try:
     from . import criar_todos as CT
     from . import decisoes as DC
     from . import empresa as EMP
+    from . import escala as ESC
     from . import pastas as PA
     from . import varricao_manual as VM
     from .planos.barra import BarraLeitura
@@ -24,6 +25,7 @@ except ImportError:  # testes: pasta do plugin no sys.path
     import criar_todos as CT
     import decisoes as DC
     import empresa as EMP
+    import escala as ESC
     import pastas as PA
     import varricao_manual as VM
     from planos.barra import BarraLeitura
@@ -226,21 +228,38 @@ class PaginaEdital(QWidget):
         cl.addWidget(g)
 
         # ------------------------------------------------------ 2. sarjeta
-        self.gb_sarjeta = QGroupBox("2. Tamanhos de sarjeta (varrição)")
-        self.lay_sarjeta = QVBoxLayout(self.gb_sarjeta)
+        self.gb_sarjeta = QGroupBox("2. Varrição: dias e tamanhos de sarjeta")
+        gl = QVBoxLayout(self.gb_sarjeta)
+        self.ck_seg_sex = QCheckBox("Fazer a varrição de segunda a sexta")
+        self.ck_seg_sex.setToolTip("Todos folgam no sábado e no domingo, sem folguistas.\n"
+                                   "D1: de segunda a sexta. A3 (seg, qua, sex) + A2 (ter, qui): a "
+                                   "semana de uma equipe. A1: um circuito por dia.\n"
+                                   "Sem marcar, valem os dias do edital.")
+        self.ck_seg_sex.toggled.connect(self._mudou_seg_sex)
+        gl.addWidget(self.ck_seg_sex)
+        self.lb_seg_sex = QLabel()
+        self.lb_seg_sex.setWordWrap(True)
+        gl.addWidget(self.lb_seg_sex)
+        self.lay_sarjeta = QVBoxLayout()
+        gl.addLayout(self.lay_sarjeta)
         cl.addWidget(self.gb_sarjeta)
 
         # ------------------------------------------------------ 3. equipamentos
         self.gb_rec = QGroupBox("3. Quantidade de equipamentos e pessoal")
         gl = QVBoxLayout(self.gb_rec)
-        self.tab = QTableWidget(0, 6)
+        self.tab = QTableWidget(0, 8)
         self.tab.setHorizontalHeaderLabels(["Serviço", "Lote", "Equipamento ou função", "Diurno",
-                                            "Noturno", "Onde está no edital"])
+                                            "Noturno", "Folguistas", "Total 5x2",
+                                            "Onde está no edital"])
+        self.tab.horizontalHeaderItem(5).setToolTip(
+            f"Pessoas a mais para cobrir as folgas: 1 para cada {ESC.DIAS_TRABALHO} postos, por "
+            "turno")
+        self.tab.horizontalHeaderItem(6).setToolTip("Postos do dia e da noite + folguistas")
         self.tab.verticalHeader().setVisible(False)
         self.tab.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tab.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         h = self.tab.horizontalHeader()
-        for c in range(6):
+        for c in range(self.tab.columnCount()):
             h.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch if c == 2
                                    else QHeaderView.ResizeMode.ResizeToContents)
         gl.addWidget(self.tab)
@@ -598,6 +617,36 @@ class PaginaEdital(QWidget):
                 self.campos[(s["chave"], c["nome"])] = w
             self.lay_sarjeta.addWidget(q)
             self.quadros_sarjeta[s["chave"]] = (s, q)
+        self.ck_seg_sex.setChecked(self.op["seg_sex"]["marcado"])
+        self._dias_da_varricao()
+
+    def _mudou_seg_sex(self, v):
+        if self._montando:
+            return
+        self.op["seg_sex"]["marcado"] = v
+        self._dias_da_varricao()
+        self._atualizar()
+
+    def _dias_da_varricao(self):
+        """Com a opção marcada, os campos de dias mostram 5 e 22, travados; o que estava neles
+        fica guardado e volta ao desmarcar."""
+        x = self.op["seg_sex"]
+        for s in self.op["sarjeta"]:
+            for c in s["campos"]:
+                n = {"dias_semana": ESC.DIAS_SEG_SEX, "dias_mes": ESC.DIAS_MES_SEG_SEX}.get(c["nome"])
+                if n is None or s["servico"] not in x["servicos"]:
+                    continue
+                w = self.campos[(s["chave"], c["nome"])]
+                w.setEnabled(not x["marcado"])
+                w.blockSignals(True)
+                w.setValue(n if x["marcado"] else int(c["valor"]))
+                w.blockSignals(False)
+        self.lb_seg_sex.setText(
+            "<small>" + ("Sem folguistas: todos folgam no sábado e no domingo."
+                         + "".join(f"<br><span style='color:{LARANJA}'>{a}</span>"
+                                   for a in x["avisos"])
+                         if x["marcado"] else
+                         "Sem marcar, valem os dias do edital.") + "</small>")
 
     def _campo(self, c):
         def guardar(v):
@@ -657,9 +706,13 @@ class PaginaEdital(QWidget):
                 w.valueChanged.connect(lambda v, r=r, k=k: self._mudou_recurso(r, k, v))
                 self.tab.setCellWidget(i, 3 + k, w)
                 self.contagens[(r["chave"], k)] = w
+            for c in (5, 6):
+                it = QTableWidgetItem("—")
+                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.tab.setItem(i, c, it)
             it = QTableWidgetItem(r["fonte"])
             it.setToolTip(r["fonte"])
-            self.tab.setItem(i, 5, it)
+            self.tab.setItem(i, 7, it)
 
     def _mudou_recurso(self, r, k, v):
         if self._montando:
@@ -681,14 +734,22 @@ class PaginaEdital(QWidget):
         servs = {c for g in marcados for c in g["servicos"]}
         for s, q in self.quadros_sarjeta.values():
             q.setVisible(s["servico"] in servs and (not s["lote"] or s["lote"] in lotes))
-        self.gb_sarjeta.setVisible(any(
+        self.gb_sarjeta.setVisible(bool(servs & set(self.op["seg_sex"]["servicos"])) or any(
             s["servico"] in servs and (not s["lote"] or s["lote"] in lotes)
             for s, _ in self.quadros_sarjeta.values()))
-        n_mud = 0
+        seg_sex = set(self.op["seg_sex"]["servicos"]) if self.op["seg_sex"]["marcado"] else ()
+        n_mud = postos = folgas = 0
         negrito = {}
         for i, r in enumerate(self.op["recursos"]):
             ver = r["servico"] in servs and (not r["lote"] or r["lote"] in lotes)
             self.tab.setRowHidden(i, not ver)
+            if r["categoria"] == "pessoal":
+                f = 0 if ESC.eh_folguista(r["nome"]) or r["servico"] in seg_sex else \
+                    sum(map(ESC.folguistas, r["valor"]))
+                self.tab.item(i, 5).setText(str(f))
+                self.tab.item(i, 6).setText(str(sum(r["valor"]) + f))
+                if ver:
+                    postos, folgas = postos + sum(r["valor"]), folgas + f
             for k in (0, 1):
                 mudou = r["valor"][k] != r["edital"][k]
                 negrito[(r["chave"], k)] = mudou
@@ -700,9 +761,13 @@ class PaginaEdital(QWidget):
             self.contagens[chave].setStyleSheet(
                 f"font-weight:bold; color:{LARANJA}" if mudou else "")
         self.gb_rec.setVisible(bool(self.op["recursos"]))
-        self.lb_rec.setText(f"<small>{n_mud} quantidade(s) diferente(s) do edital, em laranja. O "
-                            "que foi lido do edital continua guardado.</small>" if n_mud else
-                            "<small>Quantidades do edital. Pode mudar o que precisar.</small>")
+        txt = (f"{n_mud} quantidade(s) diferente(s) do edital, em laranja. O que foi lido do edital "
+               "continua guardado." if n_mud else
+               "Quantidades do edital. Pode mudar o que precisar.")
+        if postos:
+            txt += (f"<br><b>{ESC.frase()}.</b> Pessoal: {postos} postos por dia + {folgas} "
+                    f"folguistas = <b>{postos + folgas} pessoas</b>.")
+        self.lb_rec.setText(f"<small>{txt}</small>")
         self.bt_rec.setEnabled(n_mud > 0)
         n = sum(len(set(g["lotes"]) & lotes) for g in marcados)
         falta = DC.faltando(self.op)

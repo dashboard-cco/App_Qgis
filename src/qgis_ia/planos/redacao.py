@@ -18,6 +18,11 @@ import subprocess
 
 from . import documentos
 
+try:
+    from .. import escala as ESC
+except ImportError:  # testes: pasta do plugin no sys.path
+    import escala as ESC
+
 MODELO = "sonnet"
 TEMPO_LIMITE = 900
 MAX_CHARS = 140_000
@@ -38,6 +43,15 @@ endereços, horários, frequências ou equipamentos.
 - Cite a fonte entre parênteses quando trouxer uma exigência (ex.: "(Anexo II, p. 4)").
 - Frota e pessoal: use as quantidades do edital; veículos sem placa são identificados pelos \
 códigos dados (ex.: S1.1-L01-D01).
+- Escala de trabalho: a empresa trabalha em 5x2 (veja "escala_de_trabalho"; os "turnos" já \
+estão com os horários dela). As quantidades de pessoal são os postos de cada dia; acrescente \
+os folguistas indicados. Se um trecho do edital falar em outra escala ou jornada (ex.: 6x1, \
+7h20), escreva o plano em 5x2 e marque [A DEFINIR: confirmar com o órgão a jornada em 5x2].
+- Se "escala_de_trabalho" trouxer "varricao_segunda_a_sexta", esses serviços são feitos só de \
+segunda a sexta, sem folguistas. Se o edital pedir varrição no sábado ou no domingo, escreva de \
+segunda a sexta e marque [A DEFINIR: confirmar com o órgão a varrição de segunda a sexta].
+- Cada item de "escala_de_trabalho.observacoes" é algo que o edital não deixa claro: escreva \
+como foi feito e marque [A DEFINIR: confirmar com o órgão …] no ponto certo.
 - O que depende de definição da empresa ou do órgão (horário não informado, cronograma da \
 contratante, endereço da garagem, nomes de responsáveis…) escreva no ponto certo como \
 [A DEFINIR: o que falta e quem define].
@@ -104,6 +118,7 @@ def dados(p, entregavel, servicos, lote, docs, emp, veiculos=None, nome_empresa=
     fontes += [r.get("fonte") for r in p.get("recursos") or [] if r.get("servico") in sv]
     fontes += [e.get("fonte") for e in p.get("equipes") or [] if e.get("servico") in sv]
     lote_s = str(lote)
+    seg_sex = [s["codigo"] for s in serv if ESC.seg_a_sex(p, s["codigo"])]
 
     def do_lote(x):
         return not x.get("lote") or re.sub(r"\D", "", str(x["lote"])) == re.sub(r"\D", "", lote_s)
@@ -121,7 +136,19 @@ def dados(p, entregavel, servicos, lote, docs, emp, veiculos=None, nome_empresa=
             for r in p.get("recursos") or [] if r.get("servico") in sv and do_lote(r)],
         "veiculos_identificados": veiculos or [],
         "equipes": [e for e in p.get("equipes") or [] if e.get("servico") in sv],
-        "turnos": [t for t in p.get("turnos") or [] if t.get("servico") in sv],
+        "turnos": [t for t in ESC.turnos(p) if t.get("servico") in sv],
+        "escala_de_trabalho": {
+            "resumo": ESC.frase(),
+            **({"varricao_segunda_a_sexta": seg_sex} if seg_sex else {}),
+            "observacoes": {s["codigo"]: o for s in serv
+                            for o in [ESC.observacoes(p, s["codigo"])] if o},
+            "folguistas": [
+                {"servico": r["servico"], "funcao": r["nome"], "turno": t,
+                 "postos_por_dia": int(r[t]), "folguistas": ESC.folguistas(r[t])}
+                for r in p.get("recursos") or []
+                if r.get("servico") in sv and do_lote(r) and r.get("categoria") == "pessoal"
+                and r["servico"] not in seg_sex
+                for t in ("diurno", "noturno") if r.get(t)]},
         "regras": p.get("regras") or [],
         "parametros_do_edital": [x for x in p.get("parametros") or []
                                  if not x.get("servico") or x.get("servico") in sv],

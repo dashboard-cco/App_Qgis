@@ -70,9 +70,13 @@ DIAS = {
                   for d, n in (("SEG", "seg"), ("TER", "ter"), ("QUA", "qua"), ("QUI", "qui"),
                                ("SEX", "sex"), ("SAB", "sáb"), ("DOM", "dom"))],
 }
+# varrição de segunda a sexta: a A2 faz par com a A3 e fecha a semana da equipe (decisão do
+# usuário, 2026-12-29); D1 = seg a sex e A1 = um circuito por dia
+DIAS["a3a2"] = [("SQS", "seg, qua, sex"), ("TQ", "ter, qui")]
+ORDEM_DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 NOME_FREQ = {"diaria": "Diária", "trissemanal": "Trissemanal (3x/semana)",
              "bissemanal": "Bissemanal (2x/semana)", "semanal": "Semanal (1x/semana)",
-             "quinzenal": "Quinzenal"}
+             "quinzenal": "Quinzenal", "a3a2": "3x + 2x na semana (A3 + A2)"}
 
 tipo_servico = DM.tipo_servico
 
@@ -89,13 +93,27 @@ def lados(par):
         return 2
 
 
+def dias_da_frequencia(freq, dias_semana):
+    """[(sufixo, dias)] que cabem na semana do serviço: de segunda a sexta (5 dias) não há
+    ter/qui/sáb nem qua/sáb."""
+    if freq == "diaria":
+        return [("", {7: "seg a dom", 6: "seg a sáb"}.get(int(dias_semana), "seg a sex"))]
+    vale = ORDEM_DIAS[:max(1, min(7, int(dias_semana)))]
+    todos = DIAS.get(freq) or [("", "")]
+    return [(s, d) for s, d in todos
+            if all(x.split(" ")[0] in vale for x in d.split(", "))] or todos[:1]
+
+
+def _aviso_a3a2(pedida):
+    return ("Varrição de segunda a sexta: cada equipe fecha a semana com um circuito de 3 vezes "
+            "(seg, qua, sex) e um de 2 vezes (ter, qui). "
+            + ("Se o edital exigir 3 vezes em todos os bairros, confirme com o órgão."
+               if pedida == "trissemanal" else "Os de 3 vezes passam das 2 vezes previstas."))
+
+
 def por_slot(freq, dias_semana):
     """Circuitos que um veículo-turno (ou equipe) faz na semana com essa frequência."""
-    if freq == "semanal":
-        return max(1, min(7, int(dias_semana)))
-    if freq == "quinzenal":
-        return 2 * max(1, min(7, int(dias_semana)))
-    return {"diaria": 1, "trissemanal": 2, "bissemanal": 3}.get(freq, 1)
+    return len(dias_da_frequencia(freq, dias_semana))
 
 
 def por_varredor(par):
@@ -388,6 +406,9 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
             n, freq = slots, "zona"
         else:
             freq = par.get("frequencia") or "trissemanal"
+            if tipo == "varricao" and ds == 5 and freq in ("trissemanal", "bissemanal"):
+                al.append(_aviso_a3a2(freq))
+                freq = "a3a2"
             n = max(1, slots * por_slot(freq, ds) * vpc)
         plano["grupos"] = [{"bairros": [], "nomes": ["Município"], "idx": list(idx), "freq": freq,
                             "km": km_tot, "t_dia": t_dia, "pop": pop_tot, "need": n, "n": n}]
@@ -399,6 +420,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
     usa_arq = usa_freq_arquivo and not (tipo == "coleta" and par.get("so_urbano"))
     if tipo == "varricao":
         usa_arq = False
+    pedida = ""
     por_b = defaultdict(list)
     for i in idx:
         por_b[T.segs[i]["bairro"]].append(i)
@@ -407,11 +429,15 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
         if b < 0:
             continue
         f = _freq_bairro(T, b, par, usa_arq)
+        if tipo == "varricao" and ds == 5 and f in ("trissemanal", "bissemanal"):
+            pedida, f = f, "a3a2"
         km = sum(T.segs[i]["km"] for i in ii)
         pop = sum(carga[i] for i in ii)
         grupos.append({"bairros": [b], "idx": ii, "freq": f, "km": km, "pop": pop,
                        "t_dia": t_dia * pop / pop_tot, "need": 0.0})
 
+    if pedida:
+        al.append(_aviso_a3a2(pedida))
     if tipo == "varricao":
         _varricao_selecionar(T, plano, grupos, cap_km, slots, ds)
         grupos = plano["grupos_sel"]
@@ -1450,6 +1476,14 @@ def codigos(p, servico, lote, plano, circuitos):
                 ordem = cs
             for j in range(0, len(ordem), k):
                 unidades.append(ordem[j:j + k])
+            if f == "a3a2":            # no par, a área com mais gente por km fica com a A3
+                gente = plano["carga"]
+                for u in unidades[-nu:]:
+                    u.sort(key=lambda c: -sum(gente.get(i, 0) for i in c["idx"])
+                           / max(1e-6, c["km"]))
+                if len(cs) % 2:
+                    plano["alertas"].append("Um circuito de 3 vezes (seg, qua, sex) ficou sem o "
+                                            "de 2 vezes para fechar a semana da equipe.")
     # mais densos (centro) com o turno noturno, se houver
     dens = lambda u: sum(c["t"] for c in u) / max(1e-6, sum(c["km"] for c in u)) \
         if tipo == "coleta" else -sum(c["km"] for c in u)
@@ -1469,7 +1503,8 @@ def codigos(p, servico, lote, plano, circuitos):
             c["veiculo"], c["turno"] = v["identificacao"], v["turno"]
             if tipo == "varricao_mec":
                 c["codigo"] = f"{v['identificacao']}-C{k + 1:02d}"
-                c["dias"] = f"rodízio: circuito {k + 1} de {len(u)} (1 por turno)"
+                c["dias"] = f"rodízio: circuito {k + 1} de {len(u)} (1 por turno)" \
+                    + (", seg a sex" if "_dias" in par else "")
                 c["frequencia"] = f"{plano.get('vezes_mes', 0):.1f} vez(es)/mês"
             elif tipo == "zona":
                 c["codigo"], c["dias"], c["frequencia"] = v["identificacao"], "", "conforme demanda"
@@ -1477,14 +1512,15 @@ def codigos(p, servico, lote, plano, circuitos):
                 # 1 circuito por viagem: o veículo faz vpc circuitos no mesmo dia (-V1, -V2…)
                 vpc = plano.get("vpc", 1)
                 kd, kv = divmod(k, vpc)
-                suf, dias = DIAS[c["freq"]][kd] if kd < len(DIAS[c["freq"]]) else (f"{kd + 1}", "")
-                if c["freq"] == "diaria":
-                    dias = "seg a dom" if ds >= 7 else "seg a sáb"
+                opc = dias_da_frequencia(c["freq"], ds)
+                suf, dias = opc[kd] if kd < len(opc) else (f"{kd + 1}", "")
                 if vpc > 1:
                     suf = f"{suf}-V{kv + 1}" if suf else f"V{kv + 1}"
                     c["viagem_turno"] = kv + 1
                 c["codigo"] = v["identificacao"] + (f"-{suf}" if suf else "")
                 c["dias"] = dias
+                if c["freq"] == "a3a2":
+                    c["freq"] = "bissemanal" if kd else "trissemanal"
                 c["frequencia"] = NOME_FREQ.get(c["freq"], c["freq"])
     if sem_veic:
         plano["alertas"].append(f"{sem_veic} conjunto(s) de circuitos sem veículo/equipe "

@@ -20,6 +20,7 @@ import os
 try:
     from . import criar_todos as CT
     from . import dimensionamento as DM
+    from . import escala as ESC
     from . import pastas as PA
     from . import projetos as P
     from . import varricao_manual as VM
@@ -27,6 +28,7 @@ try:
 except ImportError:  # testes
     import criar_todos as CT
     import dimensionamento as DM
+    import escala as ESC
     import pastas as PA
     import projetos as P
     import varricao_manual as VM
@@ -204,7 +206,37 @@ def opcoes(A):
             "fonte": PF.fonte_txt(r)})
     return {"lotes": [{"lote": x, "marcado": x in (dec.get("lotes") or A["lotes_marcados"])}
                       for x in A["lotes"]],
-            "grupos": list(grupos.values()), "recursos": recursos, "sarjeta": _sarjeta(A, dec)}
+            "grupos": list(grupos.values()), "recursos": recursos, "sarjeta": _sarjeta(A, dec),
+            "seg_sex": _seg_sex(A, dec)}
+
+
+def _seg_sex(A, dec):
+    """A opção "varrição de segunda a sexta": serviços em que vale e o que avisar."""
+    p = A["perfil"]
+    presentes = {c for x in A["planos"] for c in x.get("servicos") or [x["servico"]]}
+    servs = [s["codigo"] for s in p.get("servicos") or []
+             if s["codigo"] in presentes and ESC.eh_varricao(s.get("nome"))]
+    return {"servicos": servs, "marcado": bool(servs and dec.get("varricao_seg_sex")),
+            "avisos": avisos_seg_sex(p, A["planos"])}
+
+
+def avisos_seg_sex(p, planos):
+    out = []
+    fds = ESC.varricao_no_fim_de_semana(p)
+    if fds:
+        out.append(f"O edital pede varrição também no sábado ou no domingo ({', '.join(fds)}): "
+                   "confirme com o órgão a varrição só de segunda a sexta.")
+    nomes = {s["codigo"]: s.get("nome") for s in p.get("servicos") or []}
+    diaria = [s["codigo"] for s in p.get("servicos") or [] if ESC.eh_varricao(s.get("nome"))
+              and s["codigo"] not in fds and "diari" in ESC._sa(s.get("frequencia"))]
+    if diaria:
+        out.append(f"O edital pede varrição diária ({', '.join(diaria)}), sem dizer se inclui "
+                   "sábado e domingo: confirme com o órgão.")
+    if any(x["plano_existente"] and any(ESC.eh_varricao(nomes.get(c)) for c in
+                                        x.get("servicos") or [x["servico"]]) for x in planos):
+        out.append("Os circuitos do plano atual ficam com os dias de antes: acerte os que são de "
+                   "sábado ou domingo.")
+    return out
 
 
 def _sarjeta(A, dec):
@@ -229,7 +261,8 @@ def _sarjeta(A, dec):
                         "minimo": x["minimo"], "maximo": x["maximo"],
                         "lido": par[x["nome"]], "valor": salvo.get(x["nome"], par[x["nome"]]),
                         "origem": "edital" if x["nome"] in aj else "padrão do método"}
-                       for x in VM.PARAMETROS if x["grupo"] == "edital"]})
+                       for x in VM.PARAMETROS if x["grupo"] == "edital"
+                       and x["nome"] != "dias_trabalho_semana"]})      # sempre 5x2 (escala.py)
     todos = dict(A, planos=[{k: v for k, v in x.items() if k != "fazer"} for x in A["planos"]])
     for c, lote, nome in CT.servicos_setorizaveis(todos):
         tipo = DM.tipo_servico(nome)
@@ -280,7 +313,8 @@ def escolhas_de(op):
                       for g in op["grupos"]},
             "recursos": {r["chave"]: list(r["valor"]) for r in op["recursos"]
                          if r["valor"] != r["edital"]},
-            "parametros": par, "sarjeta": sarjeta}
+            "parametros": par, "sarjeta": sarjeta,
+            "varricao_seg_sex": op["seg_sex"]["marcado"]}
 
 
 def aplicar(A, dec):
@@ -295,6 +329,14 @@ def aplicar(A, dec):
     B = dict(A, perfil=p, _perfil_edital=A["perfil"], _recursos_mudados=mudados,
              _parametros=dec.get("parametros") or {}, problemas=list(A["problemas"]))
     B.pop("_setorizados", None)
+    if dec.get("varricao_seg_sex"):
+        p[ESC.SEG_SEX] = True
+        avisos = avisos_seg_sex(p, A["planos"])
+        if avisos:
+            B["problemas"].append({
+                "nivel": CT.ATENCAO, "codigo": "varricao_seg_sex", "planos": [], "acao": "",
+                "titulo": "Varrição de segunda a sexta",
+                "detalhe": "Escolha feita na tela do edital.", "solucao": " ".join(avisos)})
     lotes = set(dec.get("lotes") or [])
     B["planos"] = []
     for pl in A["planos"]:
@@ -341,8 +383,8 @@ def confirmar(A, dec):
         # só o que mudou em relação ao que a tela mostrava
         mostrado = CT.parametros(A, c, lote)
         novos = {k: v for k, v in valores.items() if v != mostrado.get(k)}
-        if par and novos:
-            salvo[chave] = DM.converter(dict(par, **novos))
+        if par and novos:       # sem os dias da opção seg a sex, que é aplicada ao ler
+            salvo[chave] = DM.converter(dict(DM.atualizar_salvo(par), **novos))
     CT.guardar_escolhas(A["pasta"], {
         "decisoes": {k: v for k, v in dec.items() if k != "sarjeta"},
         "plano_atual": A.get("plano_atual") or "", "dimensionamento": salvo})

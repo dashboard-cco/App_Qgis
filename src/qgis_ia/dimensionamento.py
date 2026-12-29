@@ -22,9 +22,11 @@ import unicodedata
 
 try:
     from . import empresa as EMP
+    from . import escala as ESC
     from . import pastas as PA
 except ImportError:  # testes
     import empresa as EMP
+    import escala as ESC
     import pastas as PA
 
 
@@ -40,7 +42,7 @@ CAMPOS = {
         ("dias_semana", "Dias de coleta por semana", int),
         ("frequencia", "Frequência nos bairros (diaria, trissemanal, bissemanal, semanal, quinzenal)", str),
         ("diaria_em", "Coleta diária nos bairros com o nome", str),
-        ("jornada_h", "Jornada por turno (h)", float),
+        ("jornada_h", "Jornada por turno (h; 8,4 = 8h24 na escala 5x2)", float),
         ("improdutivo_h", "Tempo fora do circuito por turno (h): garagem, descarga, refeição", float),
         ("velocidade_kmh", "Velocidade média coletando (km/h)", float),
         ("viagens", "Viagens ao destino por turno", int),
@@ -60,8 +62,8 @@ CAMPOS = {
         ("lados", "Sarjetas por via (2 = o km do edital é de sarjeta, os dois lados; 1 = km de via)", int),
         ("m_por_varredor", "Metros de sarjeta por varredor/dia (Roteiro SLU: 4000; 0 = pelo km do "
                            "edital ÷ equipes)", float),
-        ("dias_mes", "Dias de trabalho por mês", int),
-        ("dias_semana", "Dias de trabalho por semana", int),
+        ("dias_mes", "Dias de varrição por mês", int),
+        ("dias_semana", "Dias de varrição por semana", int),
         ("diaria_em", "Varrição diária nos bairros com o nome", str),
         ("frequencia", "Frequência nos demais bairros", str),
         ("recolhimento", "Recolhimento dos resíduos: separado (caminhões só da varrição) ou "
@@ -73,7 +75,7 @@ CAMPOS = {
         ("turno", "Turno", str),
         ("km_mes", "Quantidade do edital (km/mês)", float),
         ("lados", "Sarjetas por via (2 = o km do edital é de sarjeta, os dois lados; 1 = km de via)", int),
-        ("dias_mes", "Dias de trabalho por mês", int),
+        ("dias_mes", "Dias de varrição por mês", int),
     ],
     "zona": [
         ("equipes", "Equipes / veículos", int),
@@ -246,6 +248,11 @@ NAO_SETORIZA = ("feira", "transbordo", "destinacao final", "ecoponto", "cemiter"
 
 def padrao(p, servico, lote, pasta=None, qtds=None):
     """Parâmetros iniciais do serviço, lidos do edital. Devolve dict (com "tipo")."""
+    par = _padrao(p, servico, lote, pasta, qtds)
+    return dias_escolhidos(par, p, servico) if par else par
+
+
+def _padrao(p, servico, lote, pasta=None, qtds=None):
     s = next((x for x in p.get("servicos") or [] if x["codigo"] == servico), {})
     tipo = tipo_servico(s.get("nome"))
     if not tipo:
@@ -285,7 +292,7 @@ def padrao(p, servico, lote, pasta=None, qtds=None):
                 "dias_semana": 7 if domingo else 6,
                 "frequencia": fpad or ("semanal" if seletiva else "trissemanal"),
                 "diaria_em": ", ".join(k for k, v in esp.items() if v == "diaria"),
-                "jornada_h": 7.33, "improdutivo_h": 2.0,
+                "jornada_h": ESC.JORNADA_H, "improdutivo_h": 2.0,
                 "velocidade_kmh": 6.0 if seletiva else 5.0,
                 "viagens": viagens,
                 "t_viagem": t_viagem,
@@ -329,8 +336,53 @@ def capacidade(par):
     return km, t
 
 
+def atualizar_salvo(par):
+    """Parâmetros salvos antes da escala 5x2: a jornada que era o padrão antigo (7h20) passa a
+    8h24. Outra jornada foi digitada pelo usuário e fica. Os dias da varrição voltam aos de
+    antes da opção "segunda a sexta" (quem lê aplica a opção de novo, se ainda estiver marcada)."""
+    par = _dias_de_antes(par)
+    try:
+        antiga = abs(float(str(par.get("jornada_h")).replace(",", ".")) - ESC.JORNADA_ANTIGA_H) < .01
+    except ValueError:
+        antiga = False
+    return dict(par, jornada_h=ESC.JORNADA_H) if antiga else par
+
+
+def _dias_de_antes(par):
+    if "_dias" not in par:
+        return par
+    return {**{k: v for k, v in par.items() if k != "_dias"}, **par["_dias"]}
+
+
+def dias_escolhidos(par, p, servico):
+    """Com a opção "varrição de segunda a sexta": 5 dias por semana e 22 por mês. Os dias de
+    antes ficam guardados em "_dias", para voltar quando a opção for desmarcada."""
+    par = _dias_de_antes(par)
+    if par.get("tipo") not in ("varricao", "varricao_mec") or not ESC.seg_a_sex(p, servico):
+        return par
+    novos = {"dias_semana": ESC.DIAS_SEG_SEX, "dias_mes": ESC.DIAS_MES_SEG_SEX}
+    antes = {k: par[k] for k in novos if k in par}
+    return dict(par, _dias=antes, **{k: novos[k] for k in antes})
+
+
+def linha_escala(par):
+    """A 5x2 na conta: quem está no posto por dia e os folguistas."""
+    if "_dias" in par:
+        return f"{ESC.frase()}. {ESC.frase_seg_sex()}."
+    txt = ESC.frase() + f"; 1 folguista para cada {ESC.DIAS_TRABALHO} postos"
+    n = int(float(par.get("varredores") or 0)) if par.get("tipo") == "varricao" else 0
+    if n:
+        f = ESC.folguistas(n)
+        txt += f": {n} varredores por dia + {f} folguistas = {n + f}"
+    return txt + "."
+
+
 def resumo_parametros(par):
     """Linhas de texto que explicam a conta (vão para a tela e para a planilha)."""
+    return _resumo(par) + [linha_escala(par)]
+
+
+def _resumo(par):
     t = par.get("tipo")
     if t == "coleta":
         km, ton = capacidade(par)

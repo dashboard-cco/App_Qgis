@@ -17,11 +17,13 @@ from osgeo import gdal, ogr
 
 try:
     from . import edital_slu as E
+    from . import escala as ESC
     from . import pastas as PA
     from . import varricao_manual as VM
     from .actions import slu
 except ImportError:  # testes: pastas do plugin e de actions no sys.path
     import edital_slu as E
+    import escala as ESC
     import pastas as PA
     import varricao_manual as VM
     import slu
@@ -49,10 +51,10 @@ EXT_VETOR = (".gpkg", ".shp", ".geojson", ".kml")
 CAMADA_AREA = "lm_area_circuito_planejado"
 CAMADA_LINHA = "st_circuito_planejado"
 
-# Horários padrão do edital (turnos do perfil SLU-DF)
+# Horários em 5x2: o início do edital (turnos do perfil SLU-DF), 8h24 de jornada + 1 h de intervalo
 HORARIOS = {
-    "coleta": {"Diurno": "06h00 às 14h20", "Noturno": "16h00 às 00h20"},
-    "varricao": {"Diurno": "06h00 às 14h20", "Noturno": "16h00 às 00h20"},
+    "coleta": {"Diurno": "06h00 às 15h24", "Noturno": "16h00 às 01h24"},
+    "varricao": {"Diurno": "06h00 às 15h24", "Noturno": "16h00 às 01h24"},
 }
 
 TEXTOS_PADRAO = {
@@ -204,30 +206,6 @@ def banco_do_servico(leitura, servico):
     return None
 
 
-# ====================================================================== detalhes
-def detalhes_sugeridos(leitura, servico):
-    """Detalhes do projeto a partir do que foi lido; o usuário confere na janela."""
-    b = banco_do_servico(leitura, servico)
-    turnos = []
-    if b and b["turnos"]:
-        turnos = [t for t in ("Diurno", "Noturno") if t in b["turnos"]]
-    d = {
-        "servico": servico,
-        "nome": TIPO[servico]["nome"],
-        "lote": (b or {}).get("lote") or 1,
-        "empresa": "",
-        "plano_existente": b["caminho"] if b else "",
-        "turnos": turnos or ["Diurno"],
-        "pasta_saida": PA.planos(leitura["pasta"]) if leitura.get("pasta") else "",
-        "validar": True,
-        "textos": {},
-    }
-    d["textos"] = textos_sugeridos(servico, d["lote"], d["turnos"], b)
-    if servico in SERVICOS_COM_PARAMETROS:
-        d["parametros"] = parametros_sugeridos(leitura.get("pasta"), servico)
-    return d
-
-
 # ====================================================================== valores do edital
 def perfil_do_contrato(pasta):
     """O perfil do contrato (contrato.json) da pasta, só para ler: não move o arquivo do
@@ -253,31 +231,6 @@ def parametros_do_perfil(perfil, servico):
     return VM.parametros_do_perfil(perfil, servico)
 
 
-def parametros_sugeridos(pasta, servico):
-    """Valores do edital sugeridos nos detalhes: os do grupo 'edital' (padrão do método ou o
-    que o perfil do contrato traz) e os do grupo 'metodo' que o perfil ajusta. Valor do perfil
-    que não vale fica com o padrão."""
-    if servico not in SERVICOS_COM_PARAMETROS:
-        return {}
-    aj = parametros_do_perfil(perfil_do_contrato(pasta), servico)
-    par = VM.parametros(aj)
-    out = {k: par[k] for k in VM.padroes("edital")}
-    out.update({k: par[k] for k in aj if k in par})
-    return out
-
-
-def juntar_parametros(sugeridos, salvos, base=None):
-    """Valores do edital ao reabrir o projeto. O que o usuário mudou na janela (salvo diferente
-    da sugestão de quando salvou, 'base') fica; o resto segue a sugestão de agora (o perfil do
-    contrato pode ter sido lido depois). Sem base (projeto antigo), vale o salvo."""
-    out = dict(sugeridos or {})
-    base = base if isinstance(base, dict) else {}
-    for k, v in (salvos or {}).items():
-        if k not in base or base[k] != v:
-            out[k] = v
-    return out
-
-
 def textos_sugeridos(servico, lote, turnos, banco=None):
     """Seções do texto (.docx) que dá para preencher sem perguntar."""
     t = dict(TEXTOS_PADRAO.get(servico, {}))
@@ -285,7 +238,7 @@ def textos_sugeridos(servico, lote, turnos, banco=None):
     hs = HORARIOS.get(grupo, {})
     if turnos:
         t["Horários"] = "\n".join(f"Turno {x.lower()}: {hs.get(x, 'conforme o edital')}."
-                                  for x in turnos)
+                                  for x in turnos) + f"\n{ESC.frase()}."
     frota = E.FROTA_ANEXO_R.get((servico, int(lote)))
     if frota:
         linhas = []
@@ -324,13 +277,6 @@ def faltando(det):
     # valor do edital que não vale não impede o plano: fica o padrão do método e a
     # conferência avisa (regra 'parametros')
     return f
-
-
-# ====================================================================== projeto salvo
-def salvar_projeto(pasta, det):
-    d = dict(det, salvo_em=_dt.datetime.now().isoformat(timespec="seconds"))
-    with open(PA.arquivo(pasta, ARQ_PROJETO, criar=True), "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
 
 
 def carregar_projeto(pasta, servico=None):
@@ -421,10 +367,3 @@ def criar_plano(det, carregar=True, limite_df=None):
         except Exception as e:  # a conferência não impede o plano
             r["validacao"] = {"falhou": str(e)}
     return r
-
-
-def nome_arquivo(chave):
-    return {"gdb": "Plano (.gdb)", "xlsx_atributos": "Tabela de atributos (.xlsx)",
-            "xlsx_programacao": "Programação trimestral (.xlsx)",
-            "docx": "Texto do plano (.docx)",
-            "xlsx_conferencia": "Conferência do plano (.xlsx)"}.get(chave, chave)

@@ -754,7 +754,9 @@ def _regras_varricao_manual(rel, poligonos, km_q, pontos_por_circ, linhas_por_ci
                   codigo=a["codigo"], geom=p["geom"])
     for c in r["fora"]:
         p = poligonos[c["codigo"]]
-        rel.aviso("frequencia_metodo", f"Circuito {c['codigo']} com {c['dias']} dias de segunda "
+        rel.aviso("frequencia_metodo", f"Circuito {c['codigo']} varre no sábado, e a varrição "
+                  "escolhida é de segunda a sexta" if c.get("sabado") else
+                  f"Circuito {c['codigo']} com {c['dias']} dias de segunda "
                   "a sábado: o método 5x2 fecha só D1, A3, A2 e A1", pol, fid=p["fid"],
                   codigo=c["codigo"], geom=p["geom"])
     for m in r["avisos"]:
@@ -1330,7 +1332,8 @@ def _aba_fechamento_5x2(wb, v, Font):
     ws.append(["Circuitos acima do teto", v["acima_do_teto"]])
     ws.append(["Texto do mapa A4", v["tamanho_medio"]])
     ws.append([])
-    cab = ["Turno", "Circuitos", "Equipes de 6 dias", "Duplas de 5 dias", "Folguistas",
+    cab = ["Turno", "Circuitos", "Equipes de 6 dias", "Duplas de 5 dias", "Folguistas" if (v.get("parametros") or {}).get(
+               "dias_varricao_semana") != 5 else "Equipes extras (avulsos)",
            "Duplas na 5x2", "Duplas na 6x1 (mesmos dias)", "Média km/varredor"]
     ws.append(cab)
     for c in ws[ws.max_row]:

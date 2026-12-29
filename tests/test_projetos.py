@@ -37,6 +37,18 @@ def check(cond, msg):
         print("FALHOU:", msg)
 
 
+
+
+def detalhes(L, servico):
+    """Os detalhes que criar_plano recebe, a partir da pasta lida."""
+    b = P.banco_do_servico(L, servico)
+    turnos = list(b["turnos"]) if b and b["turnos"] else ["Diurno"]
+    return {"servico": servico, "lote": (b or {}).get("lote") or 1, "empresa": "",
+            "plano_existente": b["caminho"] if b else "", "turnos": turnos,
+            "pasta_saida": os.path.join(L["pasta"], "App_Qgis", "Planos"), "validar": True,
+            "textos": P.textos_sugeridos(servico, (b or {}).get("lote") or 1, turnos, b)}
+
+
 tmp = tempfile.mkdtemp(prefix="qgisia_projetos_")
 try:
     # ------------------------------------------------------------ tipos
@@ -64,10 +76,7 @@ try:
           "plano do serviço")
 
     # ------------------------------------------------------------ detalhes
-    d = P.detalhes_sugeridos(L, "P6")
-    check(d["lote"] == 1 and d["plano_existente"] == b["caminho"], "sugere lote e plano")
-    check(d["turnos"], "turnos")
-    check(d["pasta_saida"] == os.path.join(pasta, "App_Qgis", "Planos"), "pasta de saída")
+    d = detalhes(L, "P6")
     check("O que é o serviço" in d["textos"] and "Horários" in d["textos"]
           and "27 circuitos" in d["textos"]["Planejamento das rotas e frequências"],
           "textos sugeridos")
@@ -76,11 +85,10 @@ try:
           "falta lote/turno")
     t1 = P.textos_sugeridos("P1", 1, ["Diurno", "Noturno"])
     check("32 diurno" in t1["Tipos de caminhões utilizados"]
-          and "16h00 às 00h20" in t1["Horários"], "P1: frota do Anexo R e horários")
+          and "16h00 às 01h24" in t1["Horários"], "P1: frota do Anexo R e horários")
 
-    P.salvar_projeto(pasta, d)
-    check(P.carregar_projeto(pasta, "P6")["lote"] == 1 and P.carregar_projeto(pasta, "P1") is None,
-          "projeto salvo")
+    with open(os.path.join(pasta, P.ARQ_PROJETO), "w", encoding="utf-8") as f:
+        f.write('{"servico": "P6", "lote": 1}')      # salvo por uma versão antiga do app
     check(len(P.ler_pasta(pasta)["documentos"]) == 1, "o projeto salvo não conta como arquivo")
 
     # ------------------------------------------------------------ criar plano
@@ -100,7 +108,7 @@ try:
     check(len(L2["documentos"]) == 1 and len(L2["planilhas"]) == 1,
           "o plano gerado (pasta de saída) não entra como arquivo de entrada")
 
-    d5 = dict(P.detalhes_sugeridos(P.ler_pasta(os.path.join(tmp, "vazia")), "P5"),
+    d5 = dict(detalhes(P.ler_pasta(os.path.join(tmp, "vazia")), "P5"),
               pasta_saida=os.path.join(tmp, "novo"), lote=2)
     r5 = P.criar_plano(d5, carregar=False)
     check(os.path.isdir(r5["arquivos"]["gdb"]) and r5["arquivos"]["gdb"].endswith("VA02.gdb"),
@@ -823,44 +831,6 @@ try:
         check(jan.pilha.currentIndex() == I.PAG_INICIO and jan.windowTitle() == "App_Qgis"
               and [b for b in jan.pilha.currentWidget().findChildren(I.QPushButton)] == [jan.caixa],
               "a primeira tela só tem a caixa dos arquivos do edital")
-        jan.abrir_projeto("P6", pasta)
-        check(jan.pilha.currentIndex() == I.PAG_PROJETO and jan.servico == "P6", "abre o projeto")
-        check(jan.arv_arquivos.topLevelItemCount() >= 3, "lista os arquivos")
-        check(jan.cb_plano.currentData() == b["caminho"], "plano atual escolhido")
-        check(jan.bt_criar.isEnabled(), "pode criar")
-        jan.ck_diurno.setChecked(False)
-        jan.ck_noturno.setChecked(False)
-        check(not jan.bt_criar.isEnabled() and "turno" in jan.lb_falta.text(), "falta turno")
-        jan.ck_noturno.setChecked(True)
-        i = [jan.cb_secao.itemData(k) for k in range(jan.cb_secao.count())].index("Horários")
-        jan.cb_secao.setCurrentIndex(i)
-        h = jan.ed_secao.toPlainText()
-        check("noturno" in h and "diurno" not in h, f"horário segue o turno: {h!r}")
-        jan.ed_secao.setPlainText("Meu horário")
-        jan.ck_diurno.setChecked(True)
-        check(jan.textos["Horários"] == "Meu horário", "não apaga texto do usuário")
-        jan.ed_empresa.setText("Empresa X")
-        jan.ed_saida.setText(os.path.join(tmp, "saida_ui"))
-        original = P.criar_plano
-        with mock.patch.object(I.P, "criar_plano",
-                               side_effect=lambda det: original(det, carregar=False)), \
-                mock.patch.object(I.QMessageBox, "warning",
-                                  side_effect=lambda *a: check(False, f"aviso: {a[2]}")):
-            jan._criar()
-        check("Plano criado" in jan.lb_resultado.text() and jan.lista_saida.count() >= 3,
-              f"criou pela janela: {jan.lb_resultado.text()[:200]}")
-        salvo = P.carregar_projeto(pasta, "P6")
-        check(salvo["empresa"] == "Empresa X" and salvo["textos"]["Horários"] == "Meu horário",
-              "projeto salvo pela janela")
-        jan._planos_contrato()
-        check(chamadas and chamadas[-1][0] == pasta and len(chamadas[-1][1]) == 2,
-              f"abre Planos do Contrato com os documentos: {chamadas[-1:]}")
-        jan._voltar()
-        check(jan.pilha.currentIndex() == I.PAG_INICIO, "volta ao início")
-        jan.abrir_projeto("P6", pasta)
-        check(jan.pilha.currentIndex() == I.PAG_PROJETO and jan.ed_empresa.text() == "Empresa X",
-              "reabre o projeto com os detalhes salvos")
-
         # Criar Todos pela janela
         dlg = I.DialogoCriarTodos(jan, pasta)
         check(dlg.analisar(), "analisa a pasta")

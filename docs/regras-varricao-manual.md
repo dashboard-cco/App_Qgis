@@ -24,7 +24,8 @@ ajustáveis (`PARAMETROS` em `varricao_manual.py`). O que o edital não diz fica
 | Nome | Padrão | O que é |
 |---|---|---|
 | `varredores_por_equipe` | 2 | pessoas que varrem juntas um circuito (2 = dupla) |
-| `dias_trabalho_semana` | 5 | escala de cada pessoa: 5 = 5x2, 6 = 6x1 (de 4 a 6) |
+| `dias_trabalho_semana` | 5 | escala de cada pessoa: 5 = 5x2, 6 = 6x1 (de 4 a 6). Desde 29/12/2026 é sempre 5 nos planos: o valor do edital não troca (`escala.py`) |
+| `dias_varricao_semana` | 6 | 6 = segunda a sábado; 5 = segunda a sexta (opção da tela do edital): D1 seg a sex, A3 (seg-qua-sex) + A2 (ter-qui) fecham a semana, A1 um por dia, sem folguista |
 | `semanas_mes` | 4,33 | km por mês = km × dias por semana × semanas |
 | `teto_km_varredor` | 3,30 | km de sarjeta por varredor por dia, no máximo |
 | `teto_preferido_km_varredor` | 3,15 | até onde é preferível ficar |

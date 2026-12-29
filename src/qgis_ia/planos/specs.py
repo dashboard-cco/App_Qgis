@@ -71,7 +71,7 @@ SPECS = {
         "turno (ou troca) o equipamento que o edital não tem no turno, tira circuitos "
         "juntando-os a um vizinho ou dividindo-os entre vizinhos (mesmo turno/dias) e, com o "
         "histórico de operação (planilha de RDs: peso e tempo por circuito), respeita a jornada "
-        "do edital (7h20): quem recebe tem de caber nela e circuitos acima dela passam linhas a "
+        "da escala 5x2 (8h24): quem recebe tem de caber nela e circuitos acima dela passam linhas a "
         "vizinhos com folga; mostra as horas por dia que faltam. Pode passar circuitos para "
         "outro equipamento (equipar) e desdobrar: a sobra de munk vira circuitos novos que "
         "saem de uma base — no SLU (Roteiro 2026, sem misto) só de contêineres, recebendo "

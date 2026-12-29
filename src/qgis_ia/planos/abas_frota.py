@@ -85,7 +85,7 @@ class AbaFrota(QWidget):
         self.ck_turno = QCheckBox("mudar de turno quando o outro turno tem sobra")
         self.ck_turno.setChecked(True)
         self.ck_turno.setToolTip("Ex.: o edital não tem munk à noite, mas tem sobra de munk de "
-                                 "dia -> o circuito passa para o diurno (08h00-16h20).")
+                                 "dia -> o circuito passa para o diurno (08h00-17h24 na 5x2).")
         linha.addWidget(self.ck_turno)
         linha.addStretch()
         lay.addLayout(linha)
@@ -132,7 +132,7 @@ class AbaFrota(QWidget):
             "Com o histórico: o turno que ainda passa dos veículos do edital (ex.: noturno) "
             "fecha no número do edital — os circuitos tirados são repartidos entre os "
             "vizinhos, que trabalham até este limite (já com a 2ª viagem). As horas acima da "
-            "jornada do edital ficam especificadas por circuito (falta de caminhões) e o "
+            "jornada (8h24) ficam especificadas por circuito (falta de caminhões) e o "
             "horário de término real é gravado na cópia.")
         linha.addWidget(self.ck_fechar)
         from qgis.PyQt.QtCore import QTime
@@ -291,11 +291,11 @@ class AbaFrota(QWidget):
                 if s not in vistos:
                     vistos.append(s)
             jor = next((t["jornada"] for t in tur if t["jornada"]), None)
-            self.lb_jornada.setText(f"<small>Edital: jornada de <b>{historico.hhmm(jor)}</b> "
+            self.lb_jornada.setText(f"<small>Escala 5x2: jornada de <b>{historico.hhmm(jor)}</b> "
                                     f"por turno · {' · '.join(vistos)}</small>")
         else:
             self.lb_jornada.setText("<small>O perfil não tem os turnos do edital (seção "
-                                    "<i>turnos</i>): jornada considerada 7h20 e horários do plano "
+                                    "<i>turnos</i>): jornada considerada 8h24 (5x2) e horários do plano "
                                     "mantidos.</small>")
 
     def _escolher_hist(self):

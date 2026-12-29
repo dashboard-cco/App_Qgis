@@ -22,7 +22,8 @@ except ImportError:  # testes
     import dimensionamento as DM
 
 FREQ = {"diaria": "Diária", "trissemanal": "Trissemanal", "bissemanal": "Bissemanal",
-        "semanal": "Semanal", "quinzenal": "Quinzenal", "rodizio": "Rodízio", "zona": "Área"}
+        "semanal": "Semanal", "quinzenal": "Quinzenal", "a3a2": "3x + 2x (A3 + A2)",
+        "rodizio": "Rodízio", "zona": "Área"}
 
 
 class DialogoDimensionamento(QDialog):
@@ -38,7 +39,7 @@ class DialogoDimensionamento(QDialog):
         self.resize(1150, 760)
         lay = QVBoxLayout(self)
         self.lb_topo = QLabel(
-            "Para cada serviço: frota, frequência e jornada do edital → capacidade de um "
+            "Para cada serviço: frota e frequência do edital, jornada da 5x2 → capacidade de um "
             "circuito → nº de circuitos → divisão pelos bairros. Mude os valores e clique em "
             "<b>Recalcular</b>. A frequência de cada bairro pode ser mudada no arquivo de "
             "bairros (campo <i>frequencia</i>: diaria, trissemanal, bissemanal, semanal, "

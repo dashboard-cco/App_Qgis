@@ -26,6 +26,7 @@ from osgeo import ogr  # noqa: E402
 
 import criar_todos as CT  # noqa: E402
 import decisoes as DC  # noqa: E402
+import escala as ESC  # noqa: E402
 from planos import perfil as PF  # noqa: E402
 
 FALHAS = []
@@ -276,6 +277,43 @@ def test_generico():
     t = texto_docx(next(c for k, c in a1.items() if k.startswith("docx")))
     check("4 diurno" in t and "2 noturno" in t and "3 diurno" not in t,
           "texto da coleta com a frota escolhida")
+    # varrição de segunda a sexta: nenhum circuito no sábado; desmarcar volta ao edital
+    def dias_dos_circuitos(saida):
+        R = CT.criar(B, ids, os.path.join(pasta, saida), baixar_fn=internet_falsa, redigir=False)
+        check(R["falhas"] == 0, f"criou: {[x.get('erro') for x in R['planos']]}")
+        ds = ogr.Open(R["planos"][1]["arquivos"]["mapa"])
+        dias = {f.GetField("dias") for f in ds.GetLayerByName("setores")}
+        return dias, texto_docx(next(c for k, c in R["planos"][1]["arquivos"].items()
+                                     if k.startswith("docx")))
+    check(op["seg_sex"]["servicos"] == ["S2"] and not op["seg_sex"]["marcado"],
+          "opção de segunda a sexta: só na varrição e desmarcada")
+    v["poligono"]["marcado"] = v["texto"]["marcado"] = True
+    B = DC.confirmar(A, DC.escolhas_de(op))
+    dias, t = dias_dos_circuitos("saida_sab")
+    check(any("sáb" in d for d in dias) and "Folguistas —" in t, f"sem marcar, com sábado: {dias}")
+    op["seg_sex"]["marcado"] = True
+    B = DC.confirmar(A, DC.escolhas_de(op))
+    par = CT.parametros(B, "S2", "1")
+    check((par["dias_semana"], par["dias_mes"], par["km_mes"]) == (5, 22, 900), f"5 dias: {par}")
+    dias, t = dias_dos_circuitos("saida_sex")
+    check(dias and not any("sáb" in d or "dom" in d for d in dias) and "sem folguistas" in t
+          and "Folguistas —" not in t, f"marcado, até sexta e sem folguistas: {dias}")
+    check(any(x["codigo"] == "edital_nao_claro" and "dias da varrição" in x["solucao"]
+              for x in A["problemas"]) and "Observação:" in t, "o edital não diz os dias: observação")
+    # 3 vezes por semana: a A2 (ter, qui) fecha a semana da A3 (seg, qua, sex)
+    CT.guardar_dimensionamento(pasta, {"S2|1": dict(par, frequencia="trissemanal", diaria_em="",
+                                                    equipes=2)})
+    B = DC.aplicar(A, DC.carregar(pasta))
+    dias, t = dias_dos_circuitos("saida_a3a2")
+    check(dias == {"seg, qua, sex", "ter, qui"}, f"A3 + A2: {dias}")
+    CT.guardar_dimensionamento(pasta, {"S2|1": par})      # como a janela dos circuitos guarda
+    check(DC.opcoes(A)["seg_sex"]["marcado"], "a escolha fica guardada")
+    op["seg_sex"]["marcado"] = False
+    B = DC.confirmar(A, DC.escolhas_de(op))
+    par = CT.parametros(B, "S2", "1")
+    check((par["dias_semana"], par["dias_mes"], par["km_mes"]) == (6, 26, 900),
+          f"desmarcou: volta aos dias do edital: {par}")
+    check(ESC.SEG_SEX not in A["perfil"], "o perfil do edital não muda")
     # sem nenhuma geometria: sem mapa e sem baixar ruas
     for k in DC.GEOMETRIAS:
         itens[k]["marcado"] = v[k]["marcado"] = False
@@ -413,6 +451,20 @@ def test_tela():
         check(open(arq, "rb").read() == bom and pg.rol.isVisibleTo(jan)
               and "sem internet" in pg.lb_avisos.text(), "falhou ao reler: fica a leitura boa")
 
+        # varrição de segunda a sexta
+        w = pg.campos[("S2|1", "dias_semana")]
+        i_v = next(i for i, r in enumerate(pg.op["recursos"]) if r["servico"] == "S2")
+        check(pg.ck_seg_sex.isVisibleTo(jan) and not pg.ck_seg_sex.isChecked() and w.value() == 6
+              and pg.tab.item(i_v, 5).text() == "3", "opção desmarcada: dias do edital")
+        pg.ck_seg_sex.click()
+        check(pg.escolhas()["varricao_seg_sex"] and w.value() == 5 and not w.isEnabled()
+              and pg.tab.item(i_v, 5).text() == "0" and pg.tab.item(1, 5).text() != "0"
+              and pg.escolhas()["sarjeta"]["S2|1"]["dias_semana"] == 6,
+              "marcada: 5 dias, varrição sem folguistas e coleta com")
+        pg.ck_seg_sex.click()
+        check(w.value() == 6 and w.isEnabled() and pg.tab.item(i_v, 5).text() == "3",
+              "desmarcada: volta")
+
         # opções
         it = pg.itens["E1"]
         col = {k: i for i, k in enumerate(DC.ITENS, start=1)}
@@ -494,6 +546,7 @@ def test_tela():
             jan.grab().save(foto + "_1.png")
             jan.pilha.setCurrentIndex(I.PAG_EDITAL)
             pg.lb_fim.clear()
+            pg.ck_seg_sex.setChecked(True)
             qgs.processEvents()
             jan.grab().save(foto + "_2.png")
             pg.rol.verticalScrollBar().setValue(9999)

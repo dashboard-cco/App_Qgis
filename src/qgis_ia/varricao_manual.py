@@ -111,7 +111,10 @@ DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb")
 CLASSES = {6: "D1", 3: "A3", 2: "A2", 1: "A1"}
 PADROES_A3 = ((1, 0, 1, 0, 1, 0), (0, 1, 0, 1, 0, 1))                       # SQS, TQS
 PADROES_A2 = ((1, 0, 0, 1, 0, 0), (0, 1, 0, 0, 1, 0), (0, 0, 1, 0, 0, 1))   # SQ, TS, QS
-NOMES_PADRAO = {PADROES_A3[0]: "seg-qua-sex", PADROES_A3[1]: "ter-qui-sáb",
+# plano só de segunda a sexta (decisão de 29/12/2026): D1 = seg a sex; a A2 (ter-qui) faz par com
+# a A3 (seg-qua-sex) e fecha a semana; A1 = um circuito por dia
+A3_SEG_SEX, A2_SEG_SEX = PADROES_A3[0], (0, 1, 0, 1, 0, 0)
+NOMES_PADRAO = {A2_SEG_SEX: "ter-qui", PADROES_A3[0]: "seg-qua-sex", PADROES_A3[1]: "ter-qui-sáb",
                 PADROES_A2[0]: "seg-qui", PADROES_A2[1]: "ter-sex", PADROES_A2[2]: "qua-sáb"}
 # limites do plano que fecha nas 3 formas (hoje 6x1, nova 5x2 e nova 6x1)
 MAX_AVULSOS = {"A3": 1, "A2": 2, "A1": 4}
@@ -149,6 +152,9 @@ PARAMETROS = [
     _p("dias_trabalho_semana", "Dias de trabalho por semana", DIAS_POR_DUPLA, "inteiro",
        "edital", "dias", "Escala de cada pessoa: 5 = 5x2 (folga no domingo e em mais um dia, "
        "coberta por folguista); 6 = 6x1 (folga só no domingo).", minimo=4, maximo=6),
+    _p("dias_varricao_semana", "Dias de varrição por semana", 6, "inteiro", "metodo", "dias",
+       "6 = segunda a sábado; 5 = segunda a sexta (opção da tela do edital): D1 de segunda a "
+       "sexta, A3 com A2 fechando a semana e ninguém para cobrir folga.", minimo=5, maximo=6),
     _p("semanas_mes", "Semanas por mês", SEMANAS_MES, "decimal", "edital", "semanas",
        "km por mês = km de sarjeta × dias por semana × semanas por mês."),
     _p("teto_km_varredor", "Teto de sarjeta por varredor", TETO_KM_VARREDOR, "decimal",
@@ -317,11 +323,15 @@ def ajustados(par):
 
 def parametros_do_perfil(perfil, servico="P5"):
     """Ajustes {nome: valor} da seção 'parametros' do perfil do contrato (planos/perfil.py)
-    para o serviço; item sem serviço vale para todos. Nome que não existe fica de fora."""
+    para o serviço; item sem serviço vale para todos. Nome que não existe fica de fora. A
+    escala do edital também: todos os planos são em 5x2 (escala.py, decisão de 29/12/2026); e a
+    varrição de segunda a sexta é escolha do usuário na tela."""
     out = {}
     for x in (perfil or {}).get("parametros") or []:
         s = str(x.get("servico") or "").strip().upper()
         if s and s != str(servico).upper():
+            continue
+        if x.get("nome") in ("dias_trabalho_semana", "dias_varricao_semana"):
             continue
         if x.get("nome") in PARAMETRO and str(x.get("valor") or "").strip():
             out[x["nome"]] = x["valor"]
@@ -385,6 +395,15 @@ def regras(par=None):
         tm = ("média por varredor (pesada pelos dias de varrição) × " + str(v) if v > 1 else
               "média dos circuitos pesada pelos dias de varrição")
     recuo = f"{RECUO_M:.1f}".replace(".", ",")
+    seg_sex = par["dias_varricao_semana"] == 5
+    if seg_sex:
+        folga = "de segunda a sexta, com folga no sábado e no domingo"
+        folguistas = ("Varrição manual: de segunda a sexta não há folga a cobrir nem folguista; o "
+                      "circuito avulso pede equipe extra: dias de circuito avulso ÷ 5, "
+                      "arredondado para cima.")
+    fecha = ("Varrição manual: equipes fechadas por RA e por turno, diurno e noturno sem misturar, de "
+             "segunda a sexta: D1 em qualquer número (seg a sex); A3 com A2 fechando a semana "
+             "(seg-qua-sex + ter-qui); A1 em cinco (um por dia).")
     return [
         _r(f"Varrição manual ({escala}): {quem}; cada {dupla} trabalha {d} dias por semana"
            + (f", {folga}" if folga else "") + ".", "dimensionamento", "1"),
@@ -395,7 +414,8 @@ def regras(par=None):
            "mais perto possível da meta (sarjeta da semana ÷ varredores-dia; "
            f"{T('media_alvo_km_varredor')} pelo edital ou pelo lote de referência). A média não "
            "é cobrada por RA.", "dimensionamento", "2"),
-        _r("Varrição manual: equipes fechadas por RA e por turno, diurno e noturno sem misturar: "
+        _r(fecha if seg_sex else
+           "Varrição manual: equipes fechadas por RA e por turno, diurno e noturno sem misturar: "
            "D1 em qualquer número; A3 em pares (seg-qua-sex + ter-qui-sáb); A2 em trios "
            "(seg-qui, ter-sex, qua-sáb); A1 em seis (um por dia, de segunda a sábado)"
            + (f" ou cinco de segunda a sexta, como {dupla} de 5 dias, sem folga a cobrir"
@@ -535,9 +555,13 @@ def dias_semana(dias):
     return tuple(v + [0] * (6 - len(v)))
 
 
-def classe(dias):
-    """'D1', 'A3', 'A2', 'A1' ou None (domingo só, ou 4 e 5 dias, fora do método)."""
-    return CLASSES.get(sum(dias_semana(dias)))
+def classe(dias, seg_sex=False):
+    """'D1', 'A3', 'A2', 'A1' ou None (domingo só, ou 4 e 5 dias, fora do método). Com
+    seg_sex, a D1 é a de segunda a sexta e o sábado está fora."""
+    d = dias_semana(dias)
+    if seg_sex:
+        return None if d[5] else CLASSES.get(6 if sum(d) == 5 else sum(d))
+    return CLASSES.get(sum(d))
 
 
 def km_mes(km, dias_por_semana, semanas=SEMANAS_MES):
@@ -669,6 +693,7 @@ def fechar(circuitos, grupos_folga=None, teto=None, efetivo=None, varredores=Non
     teto = par["teto_km_varredor"] if teto is None else float(teto)
     varredores = par["varredores_por_equipe"] if varredores is None else int(varredores)
     dias_trab = par["dias_trabalho_semana"]
+    seg_sex = par["dias_varricao_semana"] == 5
     folga6, folga5 = max(0, 6 - dias_trab), max(0, 5 - dias_trab)
     max_av = {k: par["max_avulsos_" + k.lower()] for k in MAX_AVULSOS}
     Q = {}
@@ -691,7 +716,10 @@ def fechar(circuitos, grupos_folga=None, teto=None, efetivo=None, varredores=Non
         q["dias"] += n
         q["Wd"] += km * n
         q["km"].append(km / varredores)
-        if n == 6:
+        if seg_sex and classe(d, True) is None:
+            q["fora"] += 1
+            fora.append({"codigo": c.get("codigo"), "dias": n, "sabado": bool(d[5])})
+        elif n == 6 or (seg_sex and n == 5):
             q["D1"] += 1
         elif n == 3:
             q["A3"][d] += 1
@@ -706,17 +734,23 @@ def fechar(circuitos, grupos_folga=None, teto=None, efetivo=None, varredores=Non
     avisos, linhas = [], []
     for (ra, turno), q in sorted(Q.items(), key=lambda kv: (str(kv[0][0]), kv[0][1])):
         nome = f"RA {ra} {turno}"
-        a3 = [q["A3"].get(p, 0) for p in PADROES_A3]
-        a2 = [q["A2"].get(p, 0) for p in PADROES_A2]
+        a3 = [q["A3"].get(p, 0) for p in ((A3_SEG_SEX,) if seg_sex else PADROES_A3)]
+        a2 = [q["A2"].get(p, 0) for p in ((A2_SEG_SEX,) if seg_sex else PADROES_A2)]
         a3_fora = sum(q["A3"].values()) - sum(a3)
         a2_fora = sum(q["A2"].values()) - sum(a2)
         for k, nm in ((a3_fora, "A3"), (a2_fora, "A2")):
             if k:
-                avisos.append(f"{nome}: {k} {nm} com dias fora do padrão (A3: seg-qua-sex ou "
-                              "ter-qui-sáb; A2: seg-qui, ter-sex ou qua-sáb)")
-        pares, trios = min(a3), min(a2)
-        x3 = sum(a3) - 2 * pares + a3_fora
-        x2 = sum(a2) - 3 * trios + a2_fora
+                avisos.append(f"{nome}: {k} {nm} com dias fora do padrão "
+                              + ("(de segunda a sexta, A3: seg-qua-sex; A2: ter-qui)" if seg_sex
+                                 else "(A3: seg-qua-sex ou ter-qui-sáb; A2: seg-qui, ter-sex "
+                                 "ou qua-sáb)"))
+        if seg_sex:                       # A3 + A2 = os 5 dias de uma equipe
+            pares, trios = min(a3[0], a2[0]), 0
+            x3, x2 = a3[0] - pares + a3_fora, a2[0] - pares + a2_fora
+        else:
+            pares, trios = min(a3), min(a2)
+            x3 = sum(a3) - 2 * pares + a3_fora
+            x2 = sum(a2) - 3 * trios + a2_fora
         a1 = q["A1"]
         m = min(a1[:5])
         sab = a1[5]
@@ -728,9 +762,11 @@ def fechar(circuitos, grupos_folga=None, teto=None, efetivo=None, varredores=Non
         r1 = sum(a1[:5]) - 5 * m + (a1[5] - sab)        # A1 avulsos
         for k, nm in ((x3, "A3"), (x2, "A2"), (r1, "A1")):
             if k > max_av[nm]:
-                avisos.append(f"{nome}: {k} {nm} avulsos (máximo {max_av[nm]} para fechar "
-                              "nas 3 formas)")
+                avisos.append(f"{nome}: {k} {nm} avulsos (máximo {max_av[nm]}"
+                              + (")" if seg_sex else " para fechar nas 3 formas)"))
         P = q["D1"] + pares + trios + sab
+        if seg_sex:                       # todas as equipes são de 5 dias, sem folga a cobrir
+            P, b = 0, b + P
         linhas.append(dict(
             ra=ra, turno=turno, grupo=_grupo_de(ra, grupos_folga), circuitos=q["n"],
             D1=q["D1"], A3=sum(q["A3"].values()), A2=sum(q["A2"].values()), A1=sum(a1),
@@ -756,7 +792,8 @@ def fechar(circuitos, grupos_folga=None, teto=None, efetivo=None, varredores=Non
             f = int(math.ceil((cobrir + dv) / float(dias_trab)))
             minimo = x3 + int(math.ceil(x2 / 2.0))
             if minimo > f:
-                avisos.append(f"{turno} – {g}: avulsos demais para {f} folguista(s) (A3 {x3}, "
+                avisos.append(f"{turno} – {g}: avulsos demais para {f} "
+                              f"{'equipe(s) extra' if seg_sex else 'folguista(s)'} (A3 {x3}, "
                               f"A2 {x2}); precisa de {minimo}")
                 f = minimo
             # 6x1 com os mesmos dias: uma dupla por circuito no dia mais cheio do grupo

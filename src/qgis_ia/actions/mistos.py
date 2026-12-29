@@ -29,11 +29,13 @@ from shapely.strtree import STRtree
 
 try:
     from .. import edital_slu as E
+    from .. import escala as ESC
     from ..setorizacao import bissecao
     from . import redesenho as RD
     from . import slu
 except ImportError:  # testes fora do pacote
     import edital_slu as E
+    import escala as ESC
     from setorizacao import bissecao
     import redesenho as RD
     import slu
@@ -51,7 +53,7 @@ VEL_FORA_DA_REDE_KMH = 25.0       # sem caminho pela rede: linha reta × fator
 FATOR_DESVIO = 1.4                # linha reta → caminho pelas ruas
 LIMITE_BUSCA_S = 1200.0           # busca de caminho entre contêineres até 20 min
 VIZINHOS_REDE = 15                # tempo pela rede até os 15 contêineres mais próximos
-JORNADA_UTIL_H = 7.33 - 2.0       # jornada (7h20) − garagem, descarga e refeição
+JORNADA_UTIL_H = ESC.JORNADA_H - 2.0   # jornada da 5x2 (8h24) − garagem, descarga e refeição
 BUF_PONTO_A_PONTO = 20.0          # polígono do ponto a ponto (item 4.2.1.4)
 DIST_VIZINHO = 1500.0             # porta a porta: vizinhos até 1,5 km
 DIST_ENCOSTA = 50.0               # linha passa ao vizinho que tem linha a até 50 m (1 quadra)
@@ -440,7 +442,7 @@ def garagens_no_crs(garagens, wkt):
     return out
 
 
-T_FORA_CIRCUITO_H = 2.0           # garagem, descarga e refeição (7h20 − 5h20 úteis)
+T_FORA_CIRCUITO_H = 2.0           # garagem, descarga e refeição (8h24 − 6h24 úteis)
 
 
 def historico_para_copia(h, resultado, min_cont=MIN_POR_CONTEINER):
@@ -798,7 +800,7 @@ def slu_separar_mistos(gdb_atual, saida_gdb, rede_gdb=None, vias_osm_match=None,
             avisos.append(f"{x} ({km_x:.0f} km, {E.frequencia_texto(_dias(a0))}) dividido em "
                           f"{len(partes)} circuitos em dias diferentes: {cods}.")
 
-    jornada_h = JORNADA_UTIL_H + 2.0          # útil + garagem/descarga/refeição (7h20)
+    jornada_h = JORNADA_UTIL_H + 2.0          # útil + garagem/descarga/refeição (8h24)
     extra = [d for d in distantes if d["partes"] == 1 and (d["horas_sem_conteiner"] or 0) > jornada_h]
     if distantes:
         avisos.append(f"{len(distantes)} porta a porta distante(s) (> {km_distante:.0f} km da "

@@ -172,12 +172,12 @@ try:
 
     # ------------------------------------------------------------ turnos do edital
     tur = F.turnos_edital(p, ["P1"])
-    check(F.horario_edital(tur, "0", "Diurno") == (360, 860) and
-          F.horario_edital(tur, "0", "Noturno") == (960, 20), "horários P1 (Quadro 05)")
-    check(F.horario_edital(tur, "1", "Diurno") == (480, 980), "munk: 08h00-16h20 (papa-lixo)")
-    check(F.horario_edital(tur, "1", "Diurno", (360, 860)) == (360, 860),
-          "horário atual que já é do edital fica")
-    check(abs(F.jornada_edital(tur, "0", "Noturno", 8) - 22 / 3) < 1e-9, "jornada 7h20")
+    check(F.horario_edital(tur, "0", "Diurno") == (360, 924) and
+          F.horario_edital(tur, "0", "Noturno") == (960, 84), "horários P1 (Quadro 05) em 5x2")
+    check(F.horario_edital(tur, "1", "Diurno") == (480, 1044), "munk: 08h00-17h24 (papa-lixo)")
+    check(F.horario_edital(tur, "1", "Diurno", (360, 924)) == (360, 924),
+          "horário atual que já é o da 5x2 fica")
+    check(abs(F.jornada_edital(tur, "0", "Noturno", 8) - 8.4) < 1e-9, "jornada 8h24 (5x2)")
 
     # ------------------------------------------------------------ propor (CC01, sem histórico)
     pr = F.propor(p, cc)
@@ -187,10 +187,10 @@ try:
     check(all(len(op["recebem"]) <= 3 for op in pr["operacoes"]), "no máximo 3 vizinhos")
     check(not pr["trocas"] and [(m["circuito"], m["para"], m["inicio"], m["fim"])
                                 for m in pr["mudancas_turno"]] ==
-          [("182302", "Diurno", "08:00", "16:20")], "munk noturno -> diurno 08h00-16h20")
+          [("182302", "Diurno", "08:00", "17:24")], "munk noturno -> diurno 08h00-17h24")
     hor = {(h["equip"], h["turno"]): h for h in pr["horarios"]}
-    check(hor[("0", "Diurno")]["para"] == "06:00–14:20" and
-          hor[("0", "Noturno")]["para"] == "16:00–00:20" and
+    check(hor[("0", "Diurno")]["para"] == "06:00–15:24" and
+          hor[("0", "Noturno")]["para"] == "16:00–01:24" and
           len(hor[("0", "Diurno")]["circuitos"]) == 68, f"horários do edital {list(hor)}")
     check(not pr["horas_depois"] and pr["historico"] is None, "sem histórico: sem horas")
     retirados = {op["circuito"] for op in pr["operacoes"]}
@@ -234,8 +234,8 @@ try:
                         "valor_fora_do_dominio"}, f"cópia válida: {regras}")
     por = {c["codigo"]: c for c in circ}
     check(por["182302"]["turno"] == "Diurno" and por["182302"]["turno_bruto"] == "Diurno" and
-          (por["182302"]["ini"], por["182302"]["fim"]) == (480, 980), "munk gravado no diurno")
-    check({(c["ini"], c["fim"]) for c in circ if c["equip"] == "0"} == {(360, 860), (960, 20)},
+          (por["182302"]["ini"], por["182302"]["fim"]) == (480, 1044), "munk gravado no diurno")
+    check({(c["ini"], c["fim"]) for c in circ if c["equip"] == "0"} == {(360, 924), (960, 84)},
           "horários gravados na cópia")
     check(g["horarios"] >= 129 and g["mudancas_turno"] == 1, f"contagem gravada {g}")
     try:
@@ -278,7 +278,7 @@ try:
           f"histórico lido: {len(h['circuitos'])}")
     check(H.ler(arq_h, cache=cache)["_chave"] == h["_chave"], "cache do histórico")
     ph = F.propor(p, cc, historico=h)
-    J = 7 + 20 / 60
+    J = 8.4
     check(ph["historico"]["circuitos"] == 130 and abs(ph["jornada"] - J) < 1e-3,
           "proposta com histórico")
     rec_ok = all(r["tempo_depois"] is not None and r["tempo_depois"] <= J + 1e-6
@@ -292,7 +292,7 @@ try:
           f"só o pesado acima da jornada: {ph['acima_jornada']}")
     noturno = [h_ for h_ in ph["horas_depois"] if h_["turno"] == "Noturno" and h_["codigo"] == "0"]
     check(noturno and all(h_["capacidade"] == round(17 * J, 1) for h_ in noturno),
-          "horas por dia: 17 veículos × 7h20")
+          "horas por dia: 17 veículos × 8h24")
     if not ph["cabe"]:
         check(any("faltam" in n or "folga" in n for n in ph["nao_coube"]),
               f"diz o que falta: {ph['nao_coube']}")
@@ -407,7 +407,7 @@ try:
     p_f = copy.deepcopy(p)
     for r_ in p_f.get("recursos") or []:
         if r_["categoria"] != "pessoal" and (r_.get("noturno") or 0) >= 10:
-            r_["noturno"] = int(r_["noturno"]) - 4
+            r_["noturno"] = int(r_["noturno"]) - 6
     pf = F.propor(p_f, cc, historico=h, redimensionar=True, fechar=True)
     lin_n = next(l for l in pf["depois"] if l["categoria"] == "equipamento"
                  and l["codigo"] == "0" and l["turno"] == "Noturno")
@@ -529,7 +529,7 @@ try:
         check(("1", "Noturno") in a.recusadas and prop.called, "desmarcar troca repropõe")
     a.proposta = ph
     a._mostrar()
-    check(grupo("Horas de trabalho por dia") is not None and "jornada 7h20" in a.lb.text(),
+    check(grupo("Horas de trabalho por dia") is not None and "jornada 8h24" in a.lb.text(),
           f"árvore com jornada: {a.lb.text()}")
     a.proposta = pd_
     a._mostrar()
@@ -560,7 +560,7 @@ try:
           and jan.estado["frota_opcoes"]["base"] == "Sobradinho", "opções salvas no contrato")
     a._definir_hist(arq_h)
     check(jan.estado["historico_operacao"] == os.path.normpath(arq_h) and
-          "historico.xlsx" in a.lb_hist.text() and "7h20" in a.lb_jornada.text(),
+          "historico.xlsx" in a.lb_hist.text() and "8h24" in a.lb_jornada.text(),
           "histórico escolhido na aba")
     jan.desligar()
     QgsProject.instance().removeAllMapLayers()
