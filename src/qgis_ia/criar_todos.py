@@ -1502,14 +1502,14 @@ def _blocos_circuitos(res, nomes):
         if tipo == "coleta":
             cols = ["Código", "Bairros", "Frequência / dias", "Turno", "km", "Desloc. km",
                     "t por coleta"]
-            larg = [3.6, None, 3.2, 1.6, 1.3, 1.6, 1.6]
+            larg = [3.6, None, 3.2, 1.6, 1.7, 1.6, 1.6]   # km: cabe "12345,6" numa linha
         elif tipo == "varricao":
             cols = ["Código", "Bairros", "Frequência / dias", "km de rua", "Desloc. km (a pé)",
                     "Duplas"]
             larg = [3.6, None, 3.2, 1.6, 2.0, 1.4]
         else:
             cols = ["Código", "Área / vias", "Frequência", "Turno", "km", "Desloc. km"]
-            larg = [3.6, None, 3.2, 1.6, 1.3, 1.6]
+            larg = [3.6, None, 3.2, 1.6, 1.7, 1.6]
         linhas = []
         for ci in circ:
             freq = " — ".join(x for x in (ci.get("frequencia") or "", ci.get("dias") or "") if x)
@@ -1541,7 +1541,7 @@ def _blocos_circuitos(res, nomes):
 
 
 def _curto(t, n):
-    """Corta o texto numa palavra inteira (cabeçalho e rodapé em uma linha)."""
+    """Corta o texto numa palavra inteira (cabeçalho em até duas linhas, rodapé em uma)."""
     t = " ".join(str(t or "").split())
     if len(t) <= n:
         return t
@@ -1581,7 +1581,7 @@ def _docx(destino, p, pl, empresa, secoes, txt, como_fazer, plano, titulo=None,
         blocos += _blocos_circuitos(circuitos, nomes_servicos or {})
     orgao = c.get("orgao") or c.get("titulo") or "Licitação"
     spec = {"saida": destino, "orientacao": "retrato",
-            "cabecalho": {"linha1": _curto(orgao, 75), "linha2": _curto(titulo, 70),
+            "cabecalho": {"linha1": _curto(orgao, 130), "linha2": _curto(titulo, 110),
                           "linha3": " | ".join(x for x in (empresa, f"Lote {pl['lote']}", hoje) if x)},
             "rodape": f"{_curto(titulo, 80)} | Versão 1.0",
             "metadados": {"titulo": titulo, "autor": empresa or ""},

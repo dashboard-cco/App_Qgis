@@ -30,6 +30,9 @@ VERMELHO = "C00000"
 FONTE = "Arial"
 CM = 567                      # twips por cm
 EMU_CM = 360000
+# O texto padrão tem altura de linha exata, e o Word corta a figura mais alta que a linha:
+# todo parágrafo com figura leva esta altura, que cresce com ela.
+LINHA_FIGURA = 'w:line="240" w:lineRule="auto"'
 QUADROS = {"verde": ("E8F5E9", "81C784"), "amarelo": ("FFF8E1", "FFB300"),
            "cinza": ("F2F4F7", "C9D1DB")}
 
@@ -212,7 +215,7 @@ class _Doc:
         if lh > hmax:
             lw, lh = hmax * w / max(1, h), hmax
         xml = _p(self.desenho(arq, lw, lh, self.rels_doc), None,
-                 '<w:keepNext/><w:jc w:val="center"/>')
+                 f'<w:keepNext/><w:spacing {LINHA_FIGURA}/><w:jc w:val="center"/>')
         if b.get("legenda"):
             xml += _p(runs(b["legenda"]), "Legenda")
         return xml
@@ -267,7 +270,7 @@ class _Doc:
             alt = 2.07
             larg = min(2.45, alt * w / max(1, h))
             img = _p(self.desenho(logo, larg, larg * h / max(1, w), rels), None,
-                     '<w:spacing w:after="0"/>')
+                     f'<w:spacing w:before="0" w:after="0" {LINHA_FIGURA}/>')
         else:
             img = _p("")
         linhas = (_p(_run(cab.get("linha1", ""), True, cor=VERDE, sz=10.5, fonte=FONTE), None,
