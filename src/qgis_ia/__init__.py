@@ -31,7 +31,7 @@ class QgisIaPlugin:
             # Ícone padrão do QGIS se não houver customizado
             icon_path = ":images/themes/default/mIconConsole.svg"
 
-        # Janela inicial: Coleta Convencional, Coleta Seletiva, Varrição Manual e Mecanizada
+        # Janela inicial: escolher os arquivos do edital → opções → criar
         self.janela_inicio = None
         self.action_inicio = QAction(QIcon(icon_path), "App_Qgis", self.iface.mainWindow())
         self.action_inicio.setToolTip("App_Qgis: planos de coleta e varrição")
@@ -100,13 +100,17 @@ class QgisIaPlugin:
         self.janela_inicio.raise_()
         self.janela_inicio.activateWindow()
 
-    def abrir_planos(self, pasta=None, documentos=None, ler=False):
+    def abrir_planos(self, pasta=None, documentos=None, ler=False, oculta=False):
         """Planos do Contrato; vindo de um projeto, já abre a pasta e os documentos dele.
-        ler=True: o Claude já começa a ler o edital (Criar Todos sem perfil)."""
+        ler=True: o Claude já começa a ler o edital (Criar Todos sem perfil).
+        oculta=True: só lê, sem mostrar esta janela (o andamento aparece na janela inicial)."""
         from qgis.PyQt.QtCore import QTimer
         from .planos.janela import JanelaPlanos
         if self.janela_planos is None:
             self.janela_planos = JanelaPlanos(self.iface, self.get_mcp_server)
+        if ler and oculta:
+            QTimer.singleShot(300, lambda: self.janela_planos.ler_direto(pasta, documentos or []))
+            return self.janela_planos
         if pasta:
             self.janela_planos.abrir_projeto(pasta, documentos or [])
         self.janela_planos.show()

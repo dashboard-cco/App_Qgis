@@ -1636,7 +1636,7 @@ def gravar(gpkg, p, res):
         obs = ("Gerado pelo App_Qgis: dimensionamento pela frota/jornada/frequência do edital, "
                "divisão por bairros (IBGE/OSM) e ordem de passagem calculada. Revisar.")
         for ci in r["circuitos"]:
-            if ci["geom"] is not None:
+            if ci["geom"] is not None and ls is not None:
                 f = ogr.Feature(ls.GetLayerDefn())
                 f.SetGeometry(ogr.ForceToMultiPolygon(ogr.CreateGeometryFromWkb(ci["geom"].wkb)))
                 put(f, {"codigo": ci["codigo"], "nome": ci["nome"][:250], "servico": c,

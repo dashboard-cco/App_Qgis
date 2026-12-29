@@ -181,13 +181,49 @@ def _arq(s):
 
 
 # ====================================================================== análise
-def analisar(pasta, progresso=None, cancelado=None):
+def faz(pl, item):
+    """O usuário quer este item do plano? (poligono, linha, ponto, tabela, texto). Sem
+    escolha (Criar Todos pela pasta), tudo o que o edital pede é feito."""
+    return bool((pl.get("fazer") or {}).get(item, True))
+
+
+def pede_geo(pl):
+    return any(faz(pl, g) for g in GEOMETRIAS_PLANO)
+
+
+def _perfil_do_plano(p, pl):
+    """O perfil só com as camadas das geometrias escolhidas para o plano."""
+    return dict(p, camadas=[c for c in p.get("camadas") or []
+                            if c["geometria"] not in GEOMETRIAS_PLANO or faz(pl, c["geometria"])])
+
+
+def leitura_dos_arquivos(pasta, arquivos, plano_atual=None):
+    """O mesmo que projetos.ler_pasta, mas só com os arquivos que o usuário escolheu (e o
+    plano atual, se ele indicou um .gdb/.gpkg ou a pasta onde ele está)."""
+    out = {"pasta": pasta, "documentos": [os.path.normpath(c) for c in arquivos], "bancos": [],
+           "planilhas": [], "outros": 0}
+    if plano_atual and os.path.exists(plano_atual):
+        if os.path.isdir(plano_atual) and not plano_atual.lower().endswith(".gdb"):
+            lida = P.ler_pasta(plano_atual, profundidade=1)
+            out["bancos"], out["planilhas"] = lida["bancos"], lida["planilhas"]
+        else:
+            out["bancos"] = [P.resumo_banco(plano_atual)]
+    if os.path.isdir(pasta):
+        out["planilhas"] += [c for c in (os.path.join(pasta, a) for a in sorted(os.listdir(pasta)))
+                             if c.lower().endswith(P.EXT_PLANILHAS) and c not in out["planilhas"]
+                             and not os.path.basename(c).startswith("~$")]
+    return out
+
+
+def analisar(pasta, progresso=None, cancelado=None, arquivos=None, plano_atual=None):
+    """arquivos: só estes documentos (os que o usuário escolheu); sem eles, a pasta toda."""
     esc = escolhas(pasta)
     # o que o app gera (planos criados, cache de textos) não é arquivo de entrada
     pular = [PA.raiz(pasta), os.path.join(pasta, "Planos"), os.path.join(pasta, PASTA_TEXTOS)]
     if esc.get("pasta_saida"):
         pular.append(esc["pasta_saida"])
-    leitura = P.ler_pasta(pasta, pular=pular)
+    leitura = (leitura_dos_arquivos(pasta, arquivos, plano_atual) if arquivos
+               else P.ler_pasta(pasta, pular=pular))
     A = {"pasta": pasta, "leitura": leitura, "edital": None, "perfil": None, "slu": False,
          "perfil_origem": "", "servicos": [], "lotes": [], "lotes_origem": "", "planos": [],
          "problemas": [], "documentos": [], "limite_df": _limite_local(leitura),
@@ -311,7 +347,7 @@ def analisar(pasta, progresso=None, cancelado=None):
                 sorted({t["nome"] for t in p.get("turnos") or [] if t.get("servico") == cod}) \
                 or ["Diurno"]
             ruas = any(c["geometria"] == "linha" for c in cams) and not s.get("sob_demanda")
-            pl = {"id": pid, "servico": cod, "sigla": sigla, "nome": s["nome"], "lote": lote,
+            pl = {"id": pid, "grupo": cod, "servico": cod, "sigla": sigla, "nome": s["nome"], "lote": lote,
                   "plano_existente": atual["caminho"] if atual else "",
                   "circuitos": atual["circuitos"] if atual else 0, "turnos": turnos,
                   "geo": geo, "osm": bool(geo and ruas and not atual),
@@ -392,6 +428,7 @@ def analisar(pasta, progresso=None, cancelado=None):
 
 GEO_CHAVES = ("setoriz", "rota", "roteir", "mapa", "mapeamento", "georrefer", "trecho")
 DOC_EMPRESA = ("documentacao", "licenca", "certid", "autorizac", "alvara", "atestado")
+GEOMETRIAS_PLANO = ("poligono", "linha", "ponto")
 CAMADAS_GENERICAS = [
     ("setores", "MultiPolygon", ["codigo", "nome", "servico", "frequencia", "turno", "dias",
                                  "observacao"]),
@@ -502,7 +539,8 @@ def _planos_por_entregavel(A, p, lotes_perfil, lotes_marcados, desmarcados, banc
             if pede_mapa and not mapa_arq:
                 mapa_arq = f"{nome_pasta}.gpkg"
                 arqs.append(mapa_arq)
-            pl = {"id": pid, "servico": sl[0], "servicos": sl, "sigla": "",
+            pl = {"id": pid, "grupo": f"E{gi}" + (f"-{parte[0]}" if parte else ""),
+                  "servico": sl[0], "servicos": sl, "sigla": "",
                   "nome": nome + (f" — {parte[1]}" if parte else ""),
                   "lote": lote, "plano_existente": atual["caminho"] if atual else "",
                   "circuitos": atual["circuitos"] if atual else 0, "turnos": turnos,
@@ -638,6 +676,8 @@ def criar(A, ids, pasta_saida, empresa="", validar=True, corrigir=True, frota=Tr
         raise ValueError("Há problema que impede criar os planos: "
                          + "; ".join(p["titulo"] for p in A["problemas"] if p["nivel"] == BLOQUEIA))
     p, pasta = A["perfil"], A["pasta"]
+    # com escolhas do usuário (decisoes.aplicar), o perfil do edital segue guardado como veio
+    p_edital = A.get("_perfil_edital") or p
     planos = [x for x in A["planos"] if x["id"] in set(ids)]
     guardar_escolhas(pasta, {"lotes": sorted({x["lote"] for x in planos}),
                              "pasta_saida": pasta_saida,
@@ -647,8 +687,9 @@ def criar(A, ids, pasta_saida, empresa="", validar=True, corrigir=True, frota=Tr
     uf = (uf if uf is not None else A.get("uf")) or ""
     if (municipio, uf) != (p["contrato"].get("municipio"), p["contrato"].get("uf")) and \
             municipio and uf:
-        p["contrato"]["municipio"], p["contrato"]["uf"] = municipio, uf
-        PF.salvar(p, PA.arquivo(pasta, ARQ_PERFIL, criar=True))
+        for q in (p, p_edital):
+            q["contrato"]["municipio"], q["contrato"]["uf"] = municipio, uf
+        PF.salvar(p_edital, PA.arquivo(pasta, ARQ_PERFIL, criar=True))
     novos = []
 
     def aviso(nivel, codigo, titulo, detalhe, solucao, ids_=None):
@@ -665,7 +706,7 @@ def criar(A, ids, pasta_saida, empresa="", validar=True, corrigir=True, frota=Tr
         # qualquer edital: a planilha sai do edital (frota, pessoal, procedimentos, locais)
         prog("Montando a planilha da empresa com o edital…")
         try:
-            preparar_planilha(A, progresso=prog,
+            preparar_planilha(dict(A, perfil=p_edital), progresso=prog,
                               usar_claude=redigir and executar_redacao is None)
         except Exception:
             pass
@@ -677,11 +718,18 @@ def criar(A, ids, pasta_saida, empresa="", validar=True, corrigir=True, frota=Tr
                 par = (c, x["lote"], x["sigla"] or sigla_auto(serv.get(c, {"codigo": c})))
                 if par not in pares:
                     pares.append(par)
-        EMP.criar_modelo(pasta, p, pares)
+        EMP.criar_modelo(pasta, p_edital, pares)
     if EMP.arquivo(pasta):
         EMP.completar_empresa_na_planilha(EMP.arquivo(pasta))
     emp = EMP.ler(pasta)
     EMP.aprender_empresa(emp)
+    # quantidades que o usuário mudou na tela valem mais que as da planilha da empresa
+    mudados = A.get("_recursos_mudados") or set()
+    for lista, cat in (("veiculos", "equipamento"), ("pessoal", "pessoal")):
+        emp[lista] = [x for x in emp.get(lista) or [] if not any(
+            cat == c and x.get("servico") == s_ and (not lt or not x.get("lote")
+                                                     or _lote(x["lote"]) == _lote(lt))
+            for s_, lt, c in mudados)]
     if not emp["contatos"] and not emp["procedimentos"]:
         aviso(ATENCAO, "planilha_empresa_vazia", "Planilha da empresa sem contatos e procedimentos",
               f"O texto saiu sem essas seções. Arquivo: {os.path.basename(emp['arquivo'] or '')}.",
@@ -814,6 +862,17 @@ def _criar_slu(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist, limite
     textos.update({t: v for t, v in da_empresa.items()       # o resto já vem do Anexo G/R
                    if EMP.secao_chave(t) in ("veiculos", "pessoal", "contatos", "procedimentos",
                                              "horarios")})
+    if any(s_ == s and cat == "equipamento" and (not lt or _lote(lt) == str(lote))
+           for s_, lt, cat in A.get("_recursos_mudados") or ()):
+        # quantidades mudadas na tela: a seção não pode repetir as do Anexo R
+        linhas = []
+        for r in p["recursos"]:
+            if r["servico"] == s and r["categoria"] == "equipamento" and \
+                    (not r.get("lote") or _lote(r["lote"]) == str(lote)):
+                qt = ", ".join(f"{r[t]} {t}" for t in ("diurno", "noturno") if r.get(t))
+                if qt:
+                    linhas.append(f"{r['nome']} (código {r['codigo_no_plano']} da Tabela 4): {qt}.")
+        textos["Tipos de caminhões utilizados"] = "\n".join(linhas)
     pe = pl["plano_existente"]
     info_frota = None
     if pe and E.SERVICOS[s]["grupo"] != "sem_gdb":
@@ -836,7 +895,9 @@ def _criar_slu(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist, limite
            "plano_existente": pe, "turnos": pl["turnos"], "pasta_saida": pasta_saida,
            "validar": validar and bool(pe), "corrigir": corrigir, "textos": textos,
            # valores que o edital pede para o método (perfil, seção parametros)
-           "parametros": P.parametros_do_perfil(p, s)}
+           "parametros": {**P.parametros_do_perfil(p, s),
+                          **((A.get("_parametros") or {}).get(s) or {})},
+           "fazer": pl.get("fazer") or {}}
     out = P.criar_plano(det, carregar=False,
                         limite_df=limite if E.SERVICOS[s]["grupo"] == "demanda" else None)
     out["frota"] = info_frota
@@ -856,6 +917,9 @@ def _criar_generico(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist):
     geo_nome = next((n for _, ext, n in lista if ext in (".gdb", ".gpkg", ".shp")), None)
     if pl["geo"] and not geo_nome:
         geo_nome = f"{sigla or s}{_lote2(lote)}{pl['geo']}"
+    pc = _perfil_do_plano(p, pl)
+    if not pl["plano_existente"] and not (pede_geo(pl) and estrutura.camadas_exigidas(pc, [s])):
+        geo_nome = None                       # o usuário não quer nenhuma camada
     plano = None
     if geo_nome:
         ext = os.path.splitext(geo_nome)[1].lower()
@@ -872,17 +936,17 @@ def _criar_generico(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist):
                 if not os.path.exists(trabalho):
                     (shutil.copytree if os.path.isdir(base) else shutil.copy2)(base, trabalho)
             elif base:
-                importacao.criar_plano(p, trabalho, [s])
+                importacao.criar_plano(pc, trabalho, [s])
                 out["aviso"] = (f"O plano atual {os.path.basename(base)} está em outro formato; "
                                 "o plano saiu vazio — traga os dados em Planos do Contrato → "
                                 "5. Trazer dados.")
             else:
-                importacao.criar_plano(p, trabalho, [s])
+                importacao.criar_plano(pc, trabalho, [s])
         else:
             out["aviso"] = f"Já havia {os.path.basename(trabalho)}; foi mantido."
         plano = trabalho
         if corrigir:
-            rel = estrutura.completar_plano(p, plano, [s], backup=False)
+            rel = estrutura.completar_plano(pc, plano, [s], backup=False)
             out["correcao"] = {"camadas_criadas": rel["camadas_criadas"],
                                "campos_criados": rel["campos_criados"],
                                "preenchidos": rel["preenchidos"]}
@@ -899,16 +963,16 @@ def _criar_generico(A, pl, pasta_saida, empresa, emp, validar, corrigir, hist):
     pend = []
     for e, ext, nome in lista:
         destino = os.path.join(pasta_plano, nome)
-        if ext == ".xlsx" and plano:
+        if ext == ".xlsx" and plano and faz(pl, "tabela"):
             _tabela_atributos(plano, destino)
             arqs[f"xlsx:{e['nome']}"] = destino
-        elif ext == ".docx":
+        elif ext == ".docx" and faz(pl, "texto"):
             secoes = e.get("secoes") or SECOES_PADRAO
             txt = EMP.textos(p, s, lote, sigla, pl["turnos"], emp, secoes)
             pend += [t for t in secoes if not txt.get(t)]
             _docx(destino, p, pl, empresa, secoes, txt, e.get("como_fazer") or "", plano)
             arqs[f"docx:{e['nome']}"] = destino
-    if not any(k.startswith("docx") for k in arqs):          # o texto sempre acompanha
+    if faz(pl, "texto") and not any(k.startswith("docx") for k in arqs):   # o texto acompanha
         destino = os.path.join(pasta_plano, f"{s}_{sigla or s}{_lote2(lote)}_plano.docx")
         txt = EMP.textos(p, s, lote, sigla, pl["turnos"], emp, SECOES_PADRAO)
         pend += [t for t in SECOES_PADRAO if not txt.get(t)]
@@ -930,7 +994,8 @@ def _baixar_base(A, planos, municipio, uf, baixar=True, baixar_fn=None, prog=Non
     limite, vias = A.get("limite_df"), None
     precisa_osm = [x for x in planos if x["osm"]]
     precisa_lim = precisa_osm or [x for x in planos if A["slu"] and
-                                  E.SERVICOS.get(x["servico"], {}).get("grupo") == "demanda"]
+                                  E.SERVICOS.get(x["servico"], {}).get("grupo") == "demanda"
+                                  and faz(x, "poligono")]
     if baixar and precisa_lim and not limite:
         if municipio and uf:
             prog(f"Baixando o limite de {municipio}/{uf} (IBGE)…")
@@ -1014,6 +1079,8 @@ def servicos_setorizaveis(A, ids=None):
         if ids is not None and x["id"] not in set(ids):
             continue
         if x.get("entregavel") is None or not x.get("osm"):
+            continue
+        if not (faz(x, "poligono") or faz(x, "linha")):
             continue
         servs = x.get("servicos") or [x["servico"]]
         if estrutura.camadas_exigidas(p, servs):
@@ -1106,25 +1173,33 @@ def _criar_entregavel(A, pl, pasta_saida, empresa, emp, docs, redigir, executar,
 
     # mapa: camadas do edital para estes serviços, ou setores/rotas/pontos
     plano, cams = None, []
-    if pl.get("mapa_arquivo"):
+    pc = _perfil_do_plano(p, pl)
+    # camadas que o edital define, mas nenhuma das geometrias escolhidas: não há o que criar
+    sem_camadas = bool(estrutura.camadas_exigidas(p, servs)
+                       and not estrutura.camadas_exigidas(pc, servs))
+    if pl.get("mapa_arquivo") and (pl.get("plano_existente") or
+                                   (pede_geo(pl) and not sem_camadas)):
         plano = os.path.join(pasta_plano, pl["mapa_arquivo"])
         if os.path.splitext(plano)[1].lower() not in (".gpkg", ".gdb"):
             plano = os.path.splitext(plano)[0] + ".gpkg"
         cams = estrutura.camadas_exigidas(p, servs)
+        if os.path.exists(plano) and pl.get("fazer"):
+            out["aviso"] = (f"Já havia {os.path.basename(plano)}; as camadas dele foram mantidas "
+                            "(apague o arquivo para criar com as novas escolhas).")
         if not os.path.exists(plano):
             base = pl.get("plano_existente")
             if base and os.path.splitext(base)[1].lower() == os.path.splitext(plano)[1].lower():
                 (shutil.copytree if os.path.isdir(base) else shutil.copy2)(base, plano)
             elif cams:
-                importacao.criar_plano(p, plano, servs)
+                importacao.criar_plano(pc, plano, servs)
             else:
-                _gpkg_generico(plano, _epsg_area(p, limite))
-        if not cams and A.get("_vias") and limite:
+                _gpkg_generico(plano, _epsg_area(p, limite), pl)
+        if not cams and A.get("_vias") and limite and (faz(pl, "poligono") or faz(pl, "linha")):
             out.update(_circuitos(A, pl, plano, pasta_plano, prog))
             if out.get("xlsx_circuitos"):
                 arqs["xlsx_circuitos"] = out.pop("xlsx_circuitos")
         if cams and corrigir:
-            rel = estrutura.completar_plano(p, plano, servs, backup=False)
+            rel = estrutura.completar_plano(pc, plano, servs, backup=False)
             out["correcao"] = {"camadas_criadas": rel["camadas_criadas"],
                                "preenchidos": rel["preenchidos"]}
         if cams and validar:
@@ -1144,7 +1219,7 @@ def _criar_entregavel(A, pl, pasta_saida, empresa, emp, docs, redigir, executar,
         e = p["entregaveis"][k]
         tipo = pl["tipos"][k]
         destino = os.path.join(pasta_plano, nomes[k])
-        if tipo == "mapa":
+        if tipo == "mapa" or not faz(pl, "tabela" if tipo == "planilha" else "texto"):
             continue
         if tipo == "planilha":
             destino = os.path.splitext(destino)[0] + ".xlsx"
@@ -1282,15 +1357,18 @@ def _epsg_area(p, limite):
     return 31983
 
 
-def _gpkg_generico(caminho, epsg):
-    """Mapa do plano quando o edital não define camadas: setores, rotas e pontos."""
+def _gpkg_generico(caminho, epsg, pl=None):
+    """Mapa do plano quando o edital não define camadas: setores (polígono), rotas (linha) e
+    pontos; só as geometrias escolhidas para o plano."""
     from osgeo import ogr, osr
     srs = osr.SpatialReference()
     srs.ImportFromEPSG(int(epsg))
     ds = ogr.GetDriverByName("GPKG").CreateDataSource(caminho)
     tipos = {"MultiPolygon": ogr.wkbMultiPolygon, "MultiLineString": ogr.wkbMultiLineString,
              "Point": ogr.wkbPoint}
-    for nome, geom, campos in CAMADAS_GENERICAS:
+    for g_, (nome, geom, campos) in zip(GEOMETRIAS_PLANO, CAMADAS_GENERICAS):
+        if not faz(pl or {}, g_):
+            continue
         lyr = ds.CreateLayer(nome, srs, tipos[geom])
         for c in campos:
             lyr.CreateField(ogr.FieldDefn(c, ogr.OFTInteger if c == "ordem" else ogr.OFTString))

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Janela inicial do QGIS_IA: quatro tipos de projeto (Coleta Convencional, Coleta Seletiva,
-Varrição Manual e Varrição Mecanizada).
+"""Janela inicial do App_Qgis: uma caixa só, para escolher os arquivos do edital. Lidos os
+arquivos, aparecem as opções do edital (pagina_edital.py): o que fazer, tamanhos de sarjeta,
+equipamentos.
 
-Clicar num tipo → escolher a pasta com os arquivos → o app lê a pasta e sugere os detalhes →
-o usuário confere → "Criar plano" gera o plano de serviço do edital.
+Aqui ficam também o Criar Todos (botão "Mais opções…") e a página de um projeto só
+(abrir_projeto: um serviço do SLU a partir de uma pasta), que a tela inicial não abre mais.
 """
-import json
 import os
 
 from qgis.core import QgsSettings
@@ -21,6 +21,7 @@ from qgis.PyQt.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 try:
     from . import criar_todos as CT
     from . import pastas as PA
+    from .pagina_edital import FILTRO, CaixaArquivos, PaginaEdital, texto_resultado
     from .planos.barra import BarraLeitura
     from . import edital_slu as E
     from . import projetos as P
@@ -28,23 +29,17 @@ try:
 except ImportError:  # testes: pasta do plugin no sys.path
     import criar_todos as CT
     import pastas as PA
+    from pagina_edital import FILTRO, CaixaArquivos, PaginaEdital, texto_resultado
     from planos.barra import BarraLeitura
     import edital_slu as E
     import projetos as P
     import varricao_manual as VM
 
-CFG_RECENTES = "qgis_ia/projetos_recentes"
 CFG_ULTIMA = "qgis_ia/projetos_ultima_pasta"
 _PAPEL = Qt.ItemDataRole.UserRole
 
 NOME_APP = "App_Qgis"
-ALTURA_CARTAO = 84
-LARGURA_ICONE = 120
-ESTILO_CARTAO = """
-QPushButton#cartao { background: palette(base); border: 1px solid palette(mid);
-                     border-radius: 10px; text-align: left; }
-QPushButton#cartao:hover { border: 2px solid #2a7ab8; background: palette(alternate-base); }
-"""
+PAG_INICIO, PAG_PROJETO, PAG_EDITAL = 0, 1, 2
 
 
 def _abrir(caminho):
@@ -105,137 +100,53 @@ class JanelaInicio(QDialog):
         self.textos = {}
         self.setWindowTitle(NOME_APP)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
-        self.resize(860, 760)
+        self.resize(1000, 780)
         lay = QVBoxLayout(self)
         self.pilha = QStackedWidget()
         lay.addWidget(self.pilha)
         self.pilha.addWidget(self._pagina_inicio())
         self.pilha.addWidget(self._pagina_projeto())
-        self._mostrar_recentes()
+        self.pagina_edital = PaginaEdital(abrir_planos, rodar=em_segundo_plano,
+                                          mais_opcoes=self._mais_opcoes)
+        self.pagina_edital.voltar.connect(self._voltar_arquivos)
+        self.pilha.addWidget(self.pagina_edital)
 
     # ================================================================ página inicial
     def _pagina_inicio(self):
+        """Só uma caixa: escolher os arquivos do edital."""
         w = QWidget()
-        w.setStyleSheet(ESTILO_CARTAO)
         lay = QVBoxLayout(w)
-        lay.setSpacing(10)
-        t = QLabel(f"<span style='font-size:20pt; font-weight:600'>{NOME_APP}</span>"
-                   "<br><span style='font-size:11pt'>Planos de serviço — escolha o tipo de "
-                   "projeto</span>")
-        lay.addWidget(t)
-        self.cartoes = {}
-        for tipo in P.TIPOS:
-            b = self._cartao(tipo["icone"], tipo["nome"], tipo["descricao"])
-            b.clicked.connect(lambda _=False, s=tipo["servico"]: self.novo_projeto(s))
-            self.cartoes[tipo["servico"]] = b
-            lay.addWidget(b)
-        self.bt_todos = self._cartao(
-            "".join(t["icone"] for t in P.TIPOS), "Criar Todos",
-            "Todos os planos que o contrato pede, a partir de uma pasta (mesmo que tenha só o "
-            "edital)", varios=True)
-        self.bt_todos.setToolTip("Escolha a pasta: o app descobre os planos que o contrato pede, "
-                                 "mostra os problemas e cria todos")
-        self.bt_todos.clicked.connect(self.criar_todos)
-        lay.addWidget(self.bt_todos)
-
-        lay.addWidget(QLabel("<b>Projetos recentes</b> <small>(clique duplo para abrir)</small>"))
-        self.lista_recentes = QListWidget()
-        self.lista_recentes.setMaximumHeight(110)
-        self.lista_recentes.itemDoubleClicked.connect(self._abrir_recente)
-        lay.addWidget(self.lista_recentes)
-
-        rod = QHBoxLayout()
-        b = QPushButton("💬 Assistente IA (chat)")
-        b.setToolTip("Pedir coisas ao QGIS por mensagem")
-        b.clicked.connect(lambda: self.abrir_chat and self.abrir_chat())
-        b.setEnabled(bool(self.abrir_chat))
-        rod.addWidget(b)
-        b = QPushButton("📑 Planos do Contrato")
-        b.setToolTip("Ler o edital com IA, checklist, trazer dados, frota e equipe, validar")
-        b.clicked.connect(lambda: self.abrir_planos and self.abrir_planos(None, []))
-        b.setEnabled(bool(self.abrir_planos))
-        rod.addWidget(b)
-        rod.addStretch()
-        lay.addLayout(rod)
+        lay.setContentsMargins(40, 40, 40, 40)
+        self.caixa = CaixaArquivos()
+        self.caixa.clicked.connect(self.escolher_arquivos)
+        self.caixa.escolhidos.connect(self.abrir_arquivos)
+        lay.addWidget(self.caixa)
         return w
 
-    def _cartao(self, icone, nome, descricao, varios=False):
-        """Cartão no mesmo padrão para todos: ícone(s) na frente, nome e descrição ao lado."""
-        b = QPushButton()
-        b.setObjectName("cartao")
-        b.setFixedHeight(ALTURA_CARTAO)
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        h = QHBoxLayout(b)
-        h.setContentsMargins(14, 8, 14, 8)
-        h.setSpacing(16)
-        ic = QLabel(icone)
-        f = QFont()
-        f.setPointSize(16 if varios else 26)
-        ic.setFont(f)
-        ic.setFixedWidth(LARGURA_ICONE)
-        ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ic.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        h.addWidget(ic)
-        v = QVBoxLayout()
-        v.setSpacing(2)
-        for txt, tam, neg in ((nome, 14, True), (descricao, 9, False)):
-            lb = QLabel(txt)
-            f = QFont()
-            f.setPointSize(tam)
-            f.setBold(neg)
-            lb.setFont(f)
-            lb.setWordWrap(True)
-            lb.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            v.addWidget(lb)
-        h.addLayout(v, 1)
-        return b
-
-    def _recentes(self):
-        try:
-            return json.loads(QgsSettings().value(CFG_RECENTES, "[]") or "[]")
-        except (TypeError, ValueError):
-            return []
-
-    def _guardar_recente(self, servico, pasta):
-        r = [x for x in self._recentes() if not (x["servico"] == servico and x["pasta"] == pasta)]
-        r.insert(0, {"servico": servico, "pasta": pasta})
-        QgsSettings().setValue(CFG_RECENTES, json.dumps(r[:10], ensure_ascii=False))
-        QgsSettings().setValue(CFG_ULTIMA, pasta)
-        self._mostrar_recentes()
-
-    def _mostrar_recentes(self):
-        self.lista_recentes.clear()
-        for x in self._recentes():
-            t = P.TIPO.get(x["servico"])
-            if not t:
-                continue
-            it = QListWidgetItem(f"{t['icone']}  {t['nome']} — {x['pasta']}")
-            it.setData(_PAPEL, (x["servico"], x["pasta"]))
-            if not os.path.isdir(x["pasta"]):
-                it.setText(it.text() + "  (pasta não encontrada)")
-            self.lista_recentes.addItem(it)
-
-    def _abrir_recente(self, it):
-        servico, pasta = it.data(_PAPEL)
-        if os.path.isdir(pasta):
-            self.abrir_projeto(servico, pasta)
-
-    # ================================================================ criar todos
-    def criar_todos(self):
+    def escolher_arquivos(self):
         ini = QgsSettings().value(CFG_ULTIMA, "") or os.path.expanduser("~")
-        p = QFileDialog.getExistingDirectory(
-            self, "Criar Todos: escolha a pasta com os arquivos do contrato (edital, planos "
-                  "atuais…)", ini)
-        if not p:
-            return
-        QgsSettings().setValue(CFG_ULTIMA, os.path.normpath(p))
-        dlg = DialogoCriarTodos(self, os.path.normpath(p))
+        arqs, _ = QFileDialog.getOpenFileNames(self, "Escolha os arquivos do edital", ini, FILTRO)
+        if arqs:
+            self.abrir_arquivos(arqs)
+
+    def abrir_arquivos(self, arquivos):
+        """Lê os arquivos e mostra as opções do edital."""
+        if self.pagina_edital.abrir(arquivos):
+            QgsSettings().setValue(CFG_ULTIMA, os.path.dirname(os.path.abspath(arquivos[0])))
+            self.pilha.setCurrentIndex(PAG_EDITAL)
+
+    def _voltar_arquivos(self):
+        self.pagina_edital.guardar()
+        self.pilha.setCurrentIndex(PAG_INICIO)
+
+    def _mais_opcoes(self, pasta, analisar):
+        dlg = DialogoCriarTodos(self, pasta, fn_analisar=analisar)
         if dlg.analisar():
             dlg.exec()
 
     # ================================================================ projeto
     def novo_projeto(self, servico):
-        """Clique no cartão: pede a pasta com os arquivos."""
+        """Pede a pasta com os arquivos de um serviço."""
         ini = QgsSettings().value(CFG_ULTIMA, "") or os.path.expanduser("~")
         p = QFileDialog.getExistingDirectory(
             self, f"{P.TIPO[servico]['nome']}: escolha a pasta com os arquivos (edital, "
@@ -250,9 +161,8 @@ class JanelaInicio(QDialog):
                                f"<span style='font-size:14pt; font-weight:600'>{t['nome']}</span>"
                                f"  <small>({servico} do edital)</small>")
         self.ed_pasta.setText(pasta)
-        self.pilha.setCurrentIndex(1)
+        self.pilha.setCurrentIndex(PAG_PROJETO)
         self._ler(pasta, salvo=P.carregar_projeto(pasta, servico))
-        self._guardar_recente(servico, pasta)
 
     def _pagina_projeto(self):
         w = QWidget()
@@ -702,8 +612,7 @@ class JanelaInicio(QDialog):
 
     def _voltar(self):
         self._salvar()
-        self._mostrar_recentes()
-        self.pilha.setCurrentIndex(0)
+        self.pilha.setCurrentIndex(PAG_INICIO)
 
     def _criar(self):
         det = self._ler_formulario()
@@ -752,8 +661,10 @@ class JanelaInicio(QDialog):
             self.abrir_planos(self.ed_pasta.text(), list((self.leitura or {}).get("documentos", [])))
 
     def closeEvent(self, ev):
-        if self.pilha.currentIndex() == 1:
+        if self.pilha.currentIndex() == PAG_PROJETO:
             self._salvar()
+        elif self.pilha.currentIndex() == PAG_EDITAL:
+            self.pagina_edital.guardar()
         super().closeEvent(ev)
 
 
@@ -765,8 +676,9 @@ class DialogoCriarTodos(QDialog):
 
     COLS = ["Plano", "Lote", "De onde vem", "Problemas", "Resultado"]
 
-    def __init__(self, parent, pasta, abrir_planos=None):
+    def __init__(self, parent, pasta, abrir_planos=None, fn_analisar=None):
         super().__init__(parent)
+        self.fn_analisar = fn_analisar        # função(progresso, cancelado); padrão: a pasta toda
         self.pasta = pasta
         self.abrir_planos = abrir_planos or getattr(parent, "abrir_planos", None)
         self.A = None
@@ -922,7 +834,8 @@ class DialogoCriarTodos(QDialog):
             QApplication.processEvents()
 
         try:
-            self.A = CT.analisar(self.pasta, progresso=prog, cancelado=pd.wasCanceled)
+            self.A = (self.fn_analisar(prog, pd.wasCanceled) if self.fn_analisar else
+                      CT.analisar(self.pasta, progresso=prog, cancelado=pd.wasCanceled))
         except Exception as e:
             pd.close()
             QMessageBox.warning(self.parent(), "Criar Todos", f"Não consegui ler a pasta: {e}")
@@ -1156,29 +1069,9 @@ class DialogoCriarTodos(QDialog):
         self.resultado = R
         for r in R["planos"]:
             it = self.itens[r["id"]]
+            txt = texto_resultado(r)
             if r.get("ok"):
-                v = r.get("validacao") or {}
-                txt = "✅ criado"
-                if v.get("erros") is not None:
-                    txt += f" · conferência: {v['erros']} erros"
-                fr = r.get("frota") or {}
-                if fr.get("relatorio"):
-                    txt += " · frota adequada"
-                elif fr.get("falhou"):
-                    txt += " · frota falhou"
-                if r.get("setores_total"):
-                    txt += f" · {r['setores_total']} circuitos com ordem de passagem"
-                if r.get("redigido"):
-                    txt += " · texto redigido pelo Claude"
-                elif r.get("redigido") is False:
-                    txt += " · Claude não redigiu"
-                if r.get("pendentes"):
-                    txt += f" · texto: {len(r['pendentes'])} seções a completar"
-                if r.get("a_definir"):
-                    txt += f" · {r['a_definir']} [A DEFINIR]"
                 it.setData(4, _PAPEL, r["pasta"])
-            else:
-                txt = f"❌ {r.get('erro', '')}"
             it.setText(4, txt)
             it.setToolTip(4, txt)
         self._mostrar_problemas_depois()

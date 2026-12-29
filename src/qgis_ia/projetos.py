@@ -355,6 +355,7 @@ def criar_plano(det, carregar=True, limite_df=None):
     if falta:
         raise ValueError("Falta informar: " + ", ".join(falta))
     servico, lote = det["servico"], int(det["lote"])
+    fazer = det.get("fazer") or {}         # o que o usuário escolheu criar (padrão: tudo)
     pe = det.get("plano_existente") or None
     if pe and not pe.lower().endswith(".gdb"):
         raise ValueError("O plano do edital é um File Geodatabase (.gdb); o arquivo "
@@ -391,7 +392,10 @@ def criar_plano(det, carregar=True, limite_df=None):
     r = slu.slu_gerar_plano(servico, lote, det["pasta_saida"], gdb_existente=pe,
                             empresa=det.get("empresa") or None, dados_texto=textos,
                             turnos=det.get("turnos"), carregar=carregar and not pe,
-                            limite_df=limite_df)
+                            limite_df=limite_df,
+                            geometrias=[g for g in ("poligono", "linha", "ponto")
+                                        if fazer.get(g, True)],
+                            tabela=fazer.get("tabela", True), texto=fazer.get("texto", True))
     if pe and carregar:
         nomes = [c["nome"] for c in E.esquema(servico, lote)]
         try:

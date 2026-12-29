@@ -228,6 +228,7 @@ class JanelaPlanos(QDialog):
         self._arq_mcp = None
         self._buf = b""
         self._fim_info = None
+        self._direto = False                  # leitura pedida pela janela inicial (ler_direto)
         self.setWindowTitle("Planos do Contrato")
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.resize(1000, 680)
@@ -563,15 +564,17 @@ class JanelaPlanos(QDialog):
             self._ocupado(False)
             if exc or not res:
                 self._status(f"Erro ao ler documentos: {exc}")
+                if depois:
+                    self._terminar_direto(False, "A leitura dos documentos parou.")
                 return
             lidos, erros = res
             self.docs_lidos.update(lidos)
             self._mostrar_docs()
-            if erros:
+            if erros and not self._direto:
                 QMessageBox.warning(self, "Documentos", "\n".join(erros))
             avisos = [documentos.aviso_sem_texto(d) for d in lidos.values()]
             avisos = [a for a in avisos if a]
-            if avisos:
+            if avisos and not self._direto:
                 QMessageBox.warning(self, "Documentos", "\n\n".join(avisos))
             if depois:
                 depois()
@@ -621,18 +624,56 @@ class JanelaPlanos(QDialog):
 
         self._rodar(QgsTask.fromFunction("Lendo páginas escaneadas", trabalho, on_finished=fim))
 
-    def _ler_com_ia(self):
+    def ler_direto(self, pasta, documentos):
+        """Leitura pedida pela janela inicial, que já confirmou com o usuário: lê só estes
+        documentos, sem mostrar esta janela. O fim (ou o motivo de não ter lido) sai sempre
+        pelo sinal leitura_fim."""
+        if self._processo or self._direto:
+            self._sinal.leitura_fim.emit(False, "Já há uma leitura em andamento em Planos do "
+                                                "Contrato. Espere terminar e tente de novo.")
+            return
+        pasta = os.path.normpath(pasta)
+        if pasta != getattr(self, "pasta", None):
+            self._abrir_pasta(pasta)
+        self.estado["documentos"] = [os.path.normpath(c) for c in documentos]
+        self._salvar_estado()
+        self._mostrar_docs()
+        self._direto = True
+        self._ler_com_ia()
+
+    def cancelar_leitura(self):
+        if self._processo or self._tarefa:
+            self._cancelar()
+        elif self._direto:
+            self._terminar_direto(False, "Leitura cancelada.")
+
+    def _terminar_direto(self, ok, texto):
+        """Fim da leitura pedida pela janela inicial. True = era uma dessas (sem mensagem aqui)."""
+        if not self._direto:
+            return False
+        self._direto = False
+        self._sinal.leitura_fim.emit(ok, texto)
+        return True
+
+    def _ler_com_ia(self, docs_tentados=False):
         if not self.estado["documentos"]:
             QMessageBox.information(self, "Ler com IA", "Adicione o edital e as especificações primeiro.")
             return
         if not config_ia.configurada():
             self._configurar_ia()
             if not config_ia.configurada():
+                self._terminar_direto(False, "A conta do Claude não está configurada.")
                 return
-        if len(self.docs_lidos) < len([c for c in self.estado["documentos"] if os.path.exists(c)]):
-            self._ler_docs_em_segundo_plano(depois=self._ler_com_ia)
+        # uma tentativa só: um arquivo que não abre não segura a leitura dos outros
+        if docs_tentados is not True and any(c not in self.docs_lidos and os.path.exists(c)
+                                             for c in self.estado["documentos"]):
+            self._ler_docs_em_segundo_plano(depois=lambda: self._ler_com_ia(True))
             return
         docs = [self.docs_lidos[c] for c in self.estado["documentos"] if c in self.docs_lidos]
+        if not docs:
+            self._status("Nenhum documento pôde ser lido.")
+            self._terminar_direto(False, "Nenhum documento pôde ser lido.")
+            return
         if config_ia.motor() == "claude":
             self._ler_com_claude(docs)
             return
@@ -640,7 +681,7 @@ class JanelaPlanos(QDialog):
         aviso = ""
         if self.perfil:
             aviso = "\n\nO perfil atual (contrato.json) será substituído; uma cópia fica em contrato_anterior.json."
-        r = QMessageBox.question(
+        r = QMessageBox.StandardButton.Yes if self._direto else QMessageBox.question(
             self, "Ler com IA",
             f"A IA vai ler {len(docs)} documento(s) (~{tokens // 1000} mil tokens).\n"
             f"Custo estimado: US$ {custo:.2f}. Leva de 2 a 10 minutos.{aviso}\n\nContinuar?")
@@ -656,11 +697,13 @@ class JanelaPlanos(QDialog):
         def fim(exc, res=None):
             self._ocupado(False)
             if exc:
-                QMessageBox.warning(self, "Ler com IA", str(exc))
                 self._status(str(exc))
+                if not self._terminar_direto(False, str(exc)):
+                    QMessageBox.warning(self, "Ler com IA", str(exc))
                 return
             if not res:
                 self._status("Leitura cancelada.")
+                self._terminar_direto(False, "Leitura cancelada.")
                 return
             novo, info = res
             arq = PA.arquivo(self.pasta, ARQ_PERFIL)
@@ -673,6 +716,7 @@ class JanelaPlanos(QDialog):
             self._mostrar_perfil()
             self.abas.setCurrentIndex(1)
             self._status(f"Perfil pronto: {perfil.resumo(novo)}. Custo: US$ {info['custo_usd']:.2f}.")
+            self._terminar_direto(True, "Edital lido.")
 
         self._rodar(QgsTask.fromFunction("Lendo o edital com IA", trabalho, on_finished=fim))
 
@@ -681,7 +725,7 @@ class JanelaPlanos(QDialog):
         tokens = documentos.tokens_estimados(docs)
         aviso = ("\n\nO perfil atual (contrato.json) será substituído; uma cópia fica em "
                  "contrato_anterior.json.") if self.perfil else ""
-        r = QMessageBox.question(
+        r = QMessageBox.StandardButton.Yes if self._direto else QMessageBox.question(
             self, "Ler com IA",
             f"O Claude (sua conta claude.ai, pelo Claude Code) vai ler {len(docs)} documento(s) "
             f"(~{tokens // 1000} mil tokens) pelo MCP do QGIS e montar o perfil do contrato.\n"
@@ -690,12 +734,15 @@ class JanelaPlanos(QDialog):
         if r != QMessageBox.StandardButton.Yes:
             return
         srv = self.servidor_mcp() if self.servidor_mcp else None
+        falha = ""
         if srv is None or not (srv.is_running() or srv.start()):
-            QMessageBox.warning(self, "Ler com IA", "Não consegui iniciar o servidor MCP do QGIS_IA.")
-            return
-        if srv.read_only:
-            QMessageBox.warning(self, "Ler com IA", "O servidor MCP está em modo somente leitura; "
-                                "desligue esse modo no painel QGIS_IA para o Claude gravar o perfil.")
+            falha = "Não consegui iniciar o servidor MCP do QGIS_IA."
+        elif srv.read_only:
+            falha = ("O servidor MCP está em modo somente leitura; desligue esse modo no painel "
+                     "QGIS_IA para o Claude gravar o perfil.")
+        if falha:
+            if not self._terminar_direto(False, falha):
+                QMessageBox.warning(self, "Ler com IA", falha)
             return
         exe = config_ia.claude_code()["exe"]
         os.makedirs(self.pasta, exist_ok=True)
@@ -761,17 +808,21 @@ class JanelaPlanos(QDialog):
                 pass
         info = self._fim_info or {"ok": False, "texto": erro[-600:] or "O Claude parou sem resposta."}
         self._recarregar_perfil_silencioso()
-        self._sinal.leitura_fim.emit(bool(info.get("ok")), info.get("texto") or "")
+        direto, self._direto = self._direto, False
         if info.get("ok"):
             self.estado["servicos"] = []
             self._salvar_estado()
+        self._sinal.leitura_fim.emit(bool(info.get("ok")), info.get("texto") or "")
+        if info.get("ok"):
             self.abas.setCurrentIndex(1)
             self._status("Perfil montado pelo Claude: "
                          + (perfil.resumo(self.perfil) if self.perfil else ""))
-            QMessageBox.information(self, "Ler com IA", info["texto"] or "Perfil montado.")
+            if not direto:
+                QMessageBox.information(self, "Ler com IA", info["texto"] or "Perfil montado.")
         else:
             self._status("A leitura não terminou.")
-            QMessageBox.warning(self, "Ler com IA", info["texto"])
+            if not direto:
+                QMessageBox.warning(self, "Ler com IA", info["texto"])
 
     def perfil_alterado_externamente(self):
         """O Claude gravou uma seção pelo MCP: atualiza a janela (agrupa gravações seguidas)."""

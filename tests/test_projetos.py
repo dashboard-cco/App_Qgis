@@ -820,14 +820,14 @@ try:
     with mock.patch.object(I, "QgsSettings", return_value=cfg):
         jan = I.JanelaInicio(Iface(), abrir_chat=lambda: chamadas.append("chat"),
                              abrir_planos=lambda p, docs, ler=False: chamadas.append((p, docs, ler)))
-        check(set(jan.cartoes) == {"P1", "P2", "P5", "P6"}, "4 cartões")
-        with mock.patch.object(I.QFileDialog, "getExistingDirectory", return_value=pasta):
-            jan.cartoes["P6"].click()
-        check(jan.pilha.currentIndex() == 1 and jan.servico == "P6", "abre o projeto")
+        check(jan.pilha.currentIndex() == I.PAG_INICIO and jan.windowTitle() == "App_Qgis"
+              and [b for b in jan.pilha.currentWidget().findChildren(I.QPushButton)] == [jan.caixa],
+              "a primeira tela só tem a caixa dos arquivos do edital")
+        jan.abrir_projeto("P6", pasta)
+        check(jan.pilha.currentIndex() == I.PAG_PROJETO and jan.servico == "P6", "abre o projeto")
         check(jan.arv_arquivos.topLevelItemCount() >= 3, "lista os arquivos")
         check(jan.cb_plano.currentData() == b["caminho"], "plano atual escolhido")
         check(jan.bt_criar.isEnabled(), "pode criar")
-        check(jan.lista_recentes.count() == 1, "recente")
         jan.ck_diurno.setChecked(False)
         jan.ck_noturno.setChecked(False)
         check(not jan.bt_criar.isEnabled() and "turno" in jan.lb_falta.text(), "falta turno")
@@ -856,15 +856,12 @@ try:
         check(chamadas and chamadas[-1][0] == pasta and len(chamadas[-1][1]) == 2,
               f"abre Planos do Contrato com os documentos: {chamadas[-1:]}")
         jan._voltar()
-        check(jan.pilha.currentIndex() == 0, "volta ao início")
-        jan.lista_recentes.itemDoubleClicked.emit(jan.lista_recentes.item(0))
-        check(jan.pilha.currentIndex() == 1 and jan.ed_empresa.text() == "Empresa X",
-              "reabre o recente com os detalhes salvos")
+        check(jan.pilha.currentIndex() == I.PAG_INICIO, "volta ao início")
+        jan.abrir_projeto("P6", pasta)
+        check(jan.pilha.currentIndex() == I.PAG_PROJETO and jan.ed_empresa.text() == "Empresa X",
+              "reabre o projeto com os detalhes salvos")
 
         # Criar Todos pela janela
-        cart = list(jan.cartoes.values()) + [jan.bt_todos]
-        check(all(c.objectName() == "cartao" and c.height() == cart[0].height() for c in cart)
-              and jan.windowTitle() == "App_Qgis", "cartões no mesmo padrão, título App_Qgis")
         dlg = I.DialogoCriarTodos(jan, pasta)
         check(dlg.analisar(), "analisa a pasta")
         check(dlg.arv_planos.topLevelItemCount() == 36 and dlg.arv_prob.topLevelItemCount() >= 2,

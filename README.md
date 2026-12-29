@@ -7,24 +7,31 @@ Anexo G do Edital do Pregão Presencial nº 90005/2026 (pasta `Edital/`): File G
 (.gdb), tabelas (.xlsx), texto (.docx) e shapefile. Detalhes em
 [src/qgis_ia/README.md](src/qgis_ia/README.md).
 
-## Janela inicial: tipos de projeto
+## Janela inicial: os arquivos do edital
 
-O ícone **QGIS_IA** abre uma janela com quatro tipos de projeto: **Coleta Convencional** (P1),
-**Coleta Seletiva** (P2), **Varrição Manual** (P5) e **Varrição Mecanizada** (P6).
+O ícone **QGIS_IA** abre uma tela com **uma caixa só**: clique (ou arraste) para escolher o
+edital e os anexos (PDF, DOCX ou TXT, vários de uma vez). O app lê os arquivos e mostra as
+opções para decidir, **todas tiradas da leitura**:
 
-1. Clique no tipo e escolha a **pasta com os arquivos** (edital, plano atual .gdb, planilhas…).
-   O app lê a pasta e mostra o que achou: documentos, planos e camadas (serviço, lote,
-   circuitos, turnos e km de vias de cada .gdb) e planilhas.
-2. **Detalhes** já vêm sugeridos pelo que foi lido: lote, turnos, plano de partida (o plano
-   atual da pasta ou um novo vazio no padrão do edital), empresa, pasta de saída e o texto do
-   plano por seção (o que é o serviço, material, horários dos turnos, caminhões do Anexo R,
-   resumo dos circuitos). Confira e complete.
-3. **Criar plano** gera o plano de serviço do edital (.gdb, tabela .xlsx e texto .docx) e
-   confere o .gdb com as regras do Anexo G (planilha de conferência). *Ler o edital com IA /
-   frota e equipe* abre os Planos do Contrato já com a pasta e os documentos do projeto.
+1. **O que fazer** — os planos que o edital pede, por lote, com uma caixa para cada coisa:
+   **Polígono**, **Linha**, **Pontos**, **Tabela** (.xlsx) e **Texto** (.docx). O "—" é o que o
+   edital não pede.
+2. **Tamanhos de sarjeta** (quando há varrição) — no edital do SLU-DF, as medidas da
+   conferência; nos outros, a quantidade do edital, as sarjetas por via, os metros por
+   varredor/dia, as equipes e os dias por semana, usados na divisão dos circuitos. Ao lado de
+   cada valor aparece de onde ele veio; o que não foi achado fica em laranja.
+3. **Quantidade de equipamentos e pessoal** — por serviço, lote e turno, com a página do
+   edital. O que for diferente do edital fica em laranja, e há um botão para voltar.
+4. **Dados para criar** — município, empresa, plano atual (opcional) e pasta de saída.
 
-**Criar Todos** (botão da janela inicial) serve para **qualquer licitação**. Escolha a pasta
-do contrato, mesmo que tenha só o edital.
+Num edital novo, o app **pergunta antes** de pedir a leitura ao Claude (5 a 20 min); depois a
+leitura fica guardada. O edital do SLU-DF (Pregão 90005/2026) já tem a leitura pronta. As
+escolhas ficam em `criar_todos.json`, só no que difere do edital; o perfil lido
+(`contrato.json`) **nunca muda** com elas. Se a leitura falhar ou for cancelada, volta a
+anterior. **Mais opções…** abre o *Criar Todos*, com as mesmas escolhas.
+
+**Criar Todos** (botão *Mais opções…*) serve para **qualquer licitação**, mesmo que só exista
+o edital.
 
 - **Perfil do contrato.** Tudo sai do perfil (`contrato.json`), que o Claude monta lendo o
   edital (botão *Ler o edital com o Claude*). Ele traz os serviços, lotes, camadas, frota,
@@ -131,9 +138,7 @@ tabelas com cabeçalho verde e linhas zebradas, `[A DEFINIR]` em vermelho. O log
 **Anexo A — Dimensionamento e circuitos** (a conta e a tabela dos circuitos). Os planos do
 padrão SLU (Anexo G) continuam no formato que o edital do SLU exige.
 
-Os detalhes ficam salvos na pasta (`qgis_ia_projeto.json`) e o projeto aparece em
-*Projetos recentes*. O assistente por mensagens (chat) e os Planos do Contrato continuam no
-menu *QGIS_IA* e nos botões da janela inicial.
+O assistente por mensagens (chat) e os Planos do Contrato continuam no menu *QGIS_IA*.
 
 ## Planos do Contrato (em desenvolvimento)
 
@@ -246,4 +251,5 @@ No QGIS: *Complementos → Gerenciar e instalar complementos → Instalar a part
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_projetos.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_varricao_manual.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_parametros_varricao.py
+"C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_decisoes.py
 ```

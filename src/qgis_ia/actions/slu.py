@@ -66,16 +66,19 @@ def _servico_lote_de_gdb(gdb_path, servico=None, lote=None):
 
 # =============================================================== criar .gdb
 def slu_criar_gdb(servico, lote, pasta_saida, sobrescrever=False, carregar=True,
-                  limite_df=None, turnos=None, numero_equipes=None):
+                  limite_df=None, turnos=None, numero_equipes=None, geometrias=None):
     """Cria o File Geodatabase vazio no padrão do Anexo G (camadas, campos,
     apelidos, domínios e SIRGAS 2000 / UTM 23S).
 
     Para serviços sob demanda (P3, P4, P7, P8, P10, P11, P12), se 'limite_df'
     (arquivo vetorial com o limite do DF) for informado, já grava 1 polígono por
     turno, com lote, código, nome, dias (seg-sáb) e endereçamento preenchidos.
+
+    'geometrias' (poligono, linha, ponto): cria só as camadas dessas geometrias; sem ela,
+    todas as do Anexo G.
     """
     servico, lote = E.normaliza_servico(servico), E.normaliza_lote(lote)
-    camadas = E.esquema(servico, lote)
+    camadas = _camadas_escolhidas(servico, lote, geometrias)
     if not camadas:
         raise ValueError(f"{servico} ({E.SERVICOS[servico]['nome']}) não exige .gdb "
                          "(item 3.2 do Anexo G). Gere só o .docx e o .xlsx.")
@@ -107,7 +110,8 @@ def slu_criar_gdb(servico, lote, pasta_saida, sobrescrever=False, carregar=True,
                 lyr.CreateField(_field_defn(c))
 
         inseridos = 0
-        if limite_df and E.SERVICOS[servico]["grupo"] == "demanda":
+        if limite_df and E.SERVICOS[servico]["grupo"] == "demanda" and \
+                any(c["nome"] == "lm_area_circuito_planejado" for c in camadas):
             inseridos = _inserir_poligonos_demanda(ds, servico, lote, limite_df,
                                                    turnos or ["Diurno"], numero_equipes)
         ds = None
@@ -118,6 +122,18 @@ def slu_criar_gdb(servico, lote, pasta_saida, sobrescrever=False, carregar=True,
             "camadas": [{"nome": c["nome"], "geometria": c["geometria"],
                          "campos": [f["nome"] for f in c["campos"]]} for c in camadas],
             "poligonos_inseridos": inseridos}
+
+
+GEOMETRIAS = {"poligono": "MultiPolygon", "linha": "MultiLineString", "ponto": "Point"}
+
+
+def _camadas_escolhidas(servico, lote, geometrias=None):
+    camadas = E.esquema(servico, lote)
+    if geometrias is None:
+        return camadas
+    tipos = {GEOMETRIAS[g] for g in geometrias}
+    return [c for c in camadas if c["geometria"] in tipos
+            or c["geometria"] not in GEOMETRIAS.values()]
 
 
 def _field_defn(c):
@@ -1838,11 +1854,13 @@ def slu_gerar_programacao_trimestral(servico, lote, ano, trimestre, saida_xlsx):
 
 
 # ================================================================= .docx
-def slu_gerar_docx(servico, lote, saida_docx, empresa=None, dados=None, gdb_path=None):
+def slu_gerar_docx(servico, lote, saida_docx, empresa=None, dados=None, gdb_path=None,
+                   com_gdb=True, com_tabela=True):
     """Texto .docx do Plano de Serviço (item 3.1.1) em Arial 12 / títulos 14
     (edital, item 7.8), com as seções exigidas. 'dados' preenche as seções
     ({título da seção: texto}); as vazias ficam com a orientação do edital para
-    completar. Se 'gdb_path' for informado, inclui o quadro de circuitos."""
+    completar. Se 'gdb_path' for informado, inclui o quadro de circuitos. 'com_gdb' e
+    'com_tabela' dizem se esses arquivos acompanham o texto (lista de arquivos do plano)."""
     servico, lote = E.normaliza_servico(servico), E.normaliza_lote(lote)
     info = E.SERVICOS[servico]
     dados = {_norm(k): v for k, v in (dados or {}).items()}
@@ -1852,10 +1870,11 @@ def slu_gerar_docx(servico, lote, saida_docx, empresa=None, dados=None, gdb_path
     corpo.append(_p("Elaborado conforme o Anexo G do Edital do Pregão Presencial nº 90005/2026 "
                     "(SLU-DF) — Roteiro de Elaboração dos Planos de Serviço."))
     arquivos = ["TEXTO (.docx) — este documento"]
-    if info["grupo"] != "sem_gdb":
+    if info["grupo"] != "sem_gdb" and com_gdb:
         arquivos.append(f"ARQUIVO VETORIAL File Geodatabase ({E.lote_codigo(servico, lote)}.gdb)")
-    arquivos.append("TABELA (.xlsx) — " + ("programação trimestral" if servico in
-                                           E.SERVICOS_TRIMESTRAIS else "tabela de atributos"))
+    if com_tabela:
+        arquivos.append("TABELA (.xlsx) — " + ("programação trimestral" if servico in
+                                               E.SERVICOS_TRIMESTRAIS else "tabela de atributos"))
     corpo.append(_p("Arquivos que compõem este Plano de Serviço", "Heading1"))
     for a in arquivos:
         corpo.append(_p("• " + a))
@@ -2013,10 +2032,12 @@ def slu_exportar_shapefile(gdb_path, pasta_saida, servico=None, lote=None):
 # ===================================================== plano completo e info
 def slu_gerar_plano(servico, lote, pasta_saida, ano=None, trimestre=None, gdb_existente=None,
                     empresa=None, dados_texto=None, limite_df=None, turnos=None,
-                    numero_equipes=None, carregar=True):
+                    numero_equipes=None, carregar=True, geometrias=None, tabela=True,
+                    texto=True):
     """Gera de uma vez os arquivos do Plano de Serviço exigidos no item 3.1:
     .gdb (vazio no padrão, ou usa 'gdb_existente'), .xlsx (tabela de atributos ou
-    programação trimestral) e .docx. Pasta: <pasta_saida>/<Pn>_<sigla+lote>."""
+    programação trimestral) e .docx. Pasta: <pasta_saida>/<Pn>_<sigla+lote>.
+    'geometrias' (poligono, linha, ponto), 'tabela' e 'texto': para criar só uma parte."""
     servico, lote = E.normaliza_servico(servico), E.normaliza_lote(lote)
     info = E.SERVICOS[servico]
     rotulo = E.lote_codigo(servico, lote) if info["sigla"] else f"Lote{lote:02d}"
@@ -2033,26 +2054,33 @@ def slu_gerar_plano(servico, lote, pasta_saida, ano=None, trimestre=None, gdb_ex
             if os.path.exists(alvo):
                 gdb = alvo
                 out["arquivos"]["gdb"] = alvo
-                out["aviso"] = "Já havia um .gdb na pasta; foi mantido."
-            else:
+                out["aviso"] = ("Já havia um .gdb na pasta; foi mantido (apague-o para criar com "
+                                "outras camadas).")
+            elif _camadas_escolhidas(servico, lote, geometrias):
                 r = slu_criar_gdb(servico, lote, pasta, carregar=carregar, limite_df=limite_df,
-                                  turnos=turnos, numero_equipes=numero_equipes)
+                                  turnos=turnos, numero_equipes=numero_equipes,
+                                  geometrias=geometrias)
                 gdb = r["gdb"]
                 out["arquivos"]["gdb"] = gdb
-    if servico in E.SERVICOS_TRIMESTRAIS:
+    if servico in E.SERVICOS_TRIMESTRAIS and tabela:
         hoje = _dt.date.today()
         ano = int(ano or hoje.year)
         trimestre = int(trimestre or (hoje.month - 1) // 3 + 1)
         x = os.path.join(pasta, f"{rotulo}_programacao_{ano}_T{trimestre}.xlsx")
         slu_gerar_programacao_trimestral(servico, lote, ano, trimestre, x)
         out["arquivos"]["xlsx_programacao"] = x
-    if gdb:
+    if gdb and tabela:
         x = os.path.join(pasta, f"{rotulo}_tabela_atributos.xlsx")
         slu_exportar_xlsx(gdb, x, servico, lote)
         out["arquivos"]["xlsx_atributos"] = x
+    out["secoes_docx_a_preencher"] = []
+    if not texto:
+        return out
     d = os.path.join(pasta, f"{servico}_{rotulo}_plano_de_servico.docx")
     r = slu_gerar_docx(servico, lote, d, empresa=empresa, dados=dados_texto,
-                       gdb_path=gdb if gdb and info["grupo"] != "demanda" else None)
+                       gdb_path=gdb if gdb and info["grupo"] != "demanda" else None,
+                       com_gdb=bool(gdb), com_tabela=any(k.startswith("xlsx")
+                                                         for k in out["arquivos"]))
     out["arquivos"]["docx"] = d
     out["secoes_docx_a_preencher"] = r["secoes_a_preencher"]
     return out
