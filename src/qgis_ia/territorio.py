@@ -125,10 +125,13 @@ def ler_setores(caminho, epsg):
             except (TypeError, ValueError):
                 return 0.0
         sit = str(at.get("CD_SIT") or "")
+        com, sem = at.get("quadras_pav"), at.get("quadras_sem_pav")
         out.append({"geom": g.buffer(0), "pop": num("v0001"), "dom": num("v0002"),
                     "urbano": sit[:1] in ("1", "2", "3", "4") if sit else True,
                     "bairro_ibge": (at.get("NM_BAIRRO") or "").strip(),
-                    "codigo": at.get("CD_SETOR") or ""})
+                    "codigo": at.get("CD_SETOR") or "",
+                    # parte das quadras com via pavimentada (Censo 2022); None = sem o dado
+                    "pav": com / (com + sem) if None not in (com, sem) and com + sem else None})
     return out
 
 
@@ -300,6 +303,7 @@ class Territorio:
             st = self.setores[s["setor"]] if s["setor"] >= 0 else None
             s["urbano"] = st["urbano"] if st else True
             s["dom_setor"] = st["dom"] if st else None
+            s["pav_setor"] = st.get("pav") if st else None
             # domicílios por km de via no setor: mede se a rua tem casas dos lados
             s["dens_setor"] = (st["dom"] / km_setor[s["setor"]]) if st and km_setor[s["setor"]]                 else None
 

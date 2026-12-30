@@ -256,11 +256,135 @@ def piso_das_vias(pasta, limite):
           "piso: asfalto e calçamento sim, terra não; sem informação só na área urbana")
 
 
+def trecho(x0, y0, x1, y1, piso="asphalt", dens=40.0, urbano=True, tipo="residential", nome="", pav=None):
+    from shapely.geometry import LineString
+    return {"geom": LineString([(x0, y0), (x1, y1)]), "km": math.hypot(x1 - x0, y1 - y0) / 1000,
+            "u": (float(x0), float(y0)), "v": (float(x1), float(y1)), "highway": tipo, "piso": piso,
+            "urbano": urbano, "dens_setor": dens, "nome": nome, "bairro": 0, "setor": 0,
+            "mao_unica": 0, "pav_setor": pav}
+
+
+class Rede:
+    setores, limite = [], None
+
+    def __init__(self, segs):
+        self.segs = segs
+        self.bairros = [{"nome": "Vila A", "frequencia": ""}]
+
+
+def ruas_de_terra_que_ligam():
+    """Rua sem asfalto entra na varrição quando é urbana, tem casas e liga ruas varridas."""
+    base = [trecho(0, 0, 100, 0), trecho(100, 0, 200, 0), trecho(0, 100, 100, 100),
+            trecho(0, 500, 100, 500, tipo="trunk")]
+    casos = {
+        "liga direto": [trecho(0, 0, 0, 100, "dirt")],
+        "liga em duas partes": [trecho(100, 0, 150, 50, "unpaved"), trecho(150, 50, 100, 100, "ground")],
+        "liga numa avenida da mecanizada": [trecho(0, 100, 0, 500, "gravel")],
+    }
+    fora = {
+        "sem saída": [trecho(200, 0, 300, 0, "dirt")],
+        "ponta sem saída no meio da ligação": [trecho(150, 50, 180, 90, "dirt")],
+        "volta que sai e chega na mesma esquina": [trecho(200, 0, 260, 40, "dirt"),
+                                                   trecho(260, 40, 260, -40, "dirt"),
+                                                   trecho(260, -40, 200, 0, "dirt")],
+        "poucas casas": [trecho(0, 0, 0, 100, "dirt", dens=SZ.DENS_MIN_VARRICAO - 1)],
+        "sem o dado de casas": [trecho(0, 0, 0, 100, "dirt", dens=None)],
+        "rural": [trecho(0, 0, 0, 100, "dirt", urbano=False)],
+        "via interna": [trecho(0, 0, 0, 100, "dirt", tipo="service")],
+        "solta": [trecho(900, 900, 950, 900, "dirt")],
+    }
+    par = {"frequencia": "distancia"}
+    for nome, segs in casos.items():
+        idx = SZ.vias_do_servico(Rede(base + segs), "varricao", par)
+        check(idx == [0, 1, 2] + list(range(4, 4 + len(segs))), f"terra que entra: {nome} {idx}")
+    for nome, segs in fora.items():
+        junto = casos["liga em duas partes"] if nome.startswith("ponta") else []
+        idx = SZ.vias_do_servico(Rede(base + junto + segs), "varricao", par)
+        check(idx == [0, 1, 2] + list(range(4, 4 + len(junto))), f"terra que fica fora: {nome} {idx}")
+    T = Rede(base + casos["liga direto"])
+    T.bairros[0]["frequencia"] = "nao"
+    check(SZ.vias_do_servico(T, "varricao", par) == [], "bairro marcado como não varrer continua fora")
+
+
+def alerta_do_censo():
+    segs = [trecho(0, 0, 2000, 0, "", nome="Rua Alfa", pav=0.2), trecho(2000, 0, 3000, 0, "", pav=0.9),
+            trecho(3000, 0, 4000, 0, "", pav=None), trecho(0, 0, 0, 1000, "asphalt", pav=0.1),
+            trecho(0, 1000, 0, 4000, "dirt", nome="Rua Beta", pav=0.1), trecho(0, 4000, 9, 4000)]
+    T = Rede(segs)
+    idx = SZ.vias_do_servico(T, "varricao", {"frequencia": "distancia"})
+    itens = SZ.piso_a_conferir(T, idx)
+    check([(x["via"], x["bairro"], round(x["km"], 1)) for x in itens]
+          == [("Rua Beta", "Vila A", 3.0), ("Rua Alfa", "Vila A", 2.0)]
+          and "sem asfalto" in itens[0]["motivo"] and "Censo" in itens[1]["motivo"],
+          f"ruas para conferir o piso: {itens}")
+    par = {"tipo": "varricao", "frequencia": "distancia", "varredores": 10, "equipes": 2, "km_mes": 0,
+           "dias_semana": 5, "lados": 1}
+    pl = {"par": par, "idx": idx, "km_vias": 10.0, "cap_km": 5.0, "slots": 2, "alertas": [],
+          "avisos_internos": [], "falta": False}
+    SZ._contas_distancia(T, pl, [{"freq": "semanal", "km": 10.0, "n": 2}])
+    check("7,0 asfaltadas e 3,0 sem asfalto que ligam ruas varridas" in pl["contas"][0]
+          and any("3,0 km de ruas sem asfalto entraram" in x for x in pl["avisos_internos"])
+          and any("2,0 km de ruas sem informação" in x for x in pl["avisos_internos"])
+          and not any("km sem asfalto" in x for x in pl["avisos_internos"])
+          and not any("Censo" in x or "sem asfalto entraram" in x for x in pl["alertas"]),
+          f"a conta separa o que não é asfalto e os alertas são só internos: {pl['contas'][0]}")
+    from openpyxl import load_workbook
+    with tempfile.TemporaryDirectory() as d:
+        xl = SZ.planilha(os.path.join(d, "c.xlsx"),
+                         {"1.6": {"plano": pl, "tipo": "varricao", "circuitos": []}})
+        linhas = [r[1:3] for r in load_workbook(xl)["Conferir piso"].iter_rows(values_only=True)]
+    check(linhas == [("Rua", "Bairro"), ("Rua Beta", "Vila A"), ("Rua Alfa", "Vila A")],
+          f"a planilha lista as ruas para conferir: {linhas}")
+
+
+def censo_na_base(pasta):
+    """O app guarda, em cada setor, quantas quadras têm via pavimentada."""
+    import io
+    import zipfile
+    setores = camada(os.path.join(pasta, "setores_ibge.gpkg"), "setores", ogr.wkbPolygon,
+                     [("CD_SETOR", ogr.OFTString), ("CD_SIT", ogr.OFTString),
+                      ("v0001", ogr.OFTReal), ("v0002", ogr.OFTReal)],
+                     [(caixa(k, 0, k + 1, 1), {"CD_SETOR": c, "CD_SIT": "1", "v0001": 9, "v0002": 3})
+                      for k, c in enumerate(("990000105000001", "990000105000002P", "990000105000003",
+                                             "990000105000004"))])
+    csv = ('"COD_SETOR_M22FINAL";"V05400";"V05406";"V05407";"V05408"\r\n'
+           '"990000105000001";"10";"3";"6";"1"\r\n"990000105000002";"5";"5";"0";"0"\r\n'
+           '"990000105000003";"X";"X";"X";"X"\r\n"110000105000004";"8";"8";"0";"0"\r\n')
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("faces_BR.csv", csv)
+    chamadas = []
+
+    def falso(url, dados=None):
+        chamadas.append(url)
+        return b.getvalue()
+
+    def caiu(url, dados=None):
+        raise OSError("sem internet")
+
+    def pav():
+        return [s.get("pav") for s in TE.ler_setores(setores, 31983)]
+    try:
+        BD.completar_pavimentacao(setores, baixar=caiu)
+        falhou = False
+    except OSError:
+        falhou = True
+    check(falhou and pav() == [None] * 4, "Censo sem internet: não grava nada e tenta de novo depois")
+    check(BD.completar_pavimentacao(setores, baixar=falso)
+          and [None if x is None else round(x, 2) for x in pav()] == [0.33, 1.0, None, None],
+          f"parte das quadras com pavimento, por setor: {pav()}")
+    check(not BD.completar_pavimentacao(setores, baixar=falso) and len(chamadas) == 1,
+          "Censo: não baixa de novo")
+
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     v_, b_, l_ = cidade(tmp)
     conta_dos_circuitos()
     parametros_antigos()
     piso_das_vias(tmp, l_)
+    ruas_de_terra_que_ligam()
+    alerta_do_censo()
+    censo_na_base(tmp)
     cidade_inteira(TE.Territorio(v_, l_, None, b_))
 print(f"{len(FALHAS)} falha(s)")
 sys.exit(1 if FALHAS else 0)

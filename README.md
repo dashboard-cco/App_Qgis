@@ -106,7 +106,10 @@ serviço **antes** de criar, com os valores do edital (dá para mudar e *Recalcu
 - **Varrição manual, todas as vias asfaltadas (padrão desde 29/12/2026):** km total ÷ varredores,
   ajustando a **frequência** do centro para fora: 3x por semana, 2x, 1x, a cada 15 dias e 1x por
   mês nos lugares mais afastados; sem circuito diário. O piso vem do OpenStreetMap; terra,
-  rodovia e via interna ficam fora, com aviso. O campo *equipes no centro* muda quantas equipes
+  rodovia e via interna ficam fora, com aviso. A rua sem asfalto entra quando é urbana, tem casas e
+  liga ruas varridas; o Censo 2022 aponta as que podem ser de terra (aba "Conferir piso" da
+  planilha). Ver
+  [docs/decision-2026-12-30-ruas-sem-asfalto-que-ligam.md](docs/decision-2026-12-30-ruas-sem-asfalto-que-ligam.md). O campo *equipes no centro* muda quantas equipes
   ficam com 3x e 2x. Edital em "km eixo" conta a rua uma vez; nos outros o km é de sarjeta (os
   dois lados). Ver
   [docs/decision-2026-12-29-varricao-por-distancia.md](docs/decision-2026-12-29-varricao-por-distancia.md).

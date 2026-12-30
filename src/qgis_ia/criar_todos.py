@@ -1034,8 +1034,7 @@ def _baixar_base(A, planos, municipio, uf, baixar=True, baixar_fn=None, prog=Non
             aviso(ATENCAO, "falha_osm", "Não consegui baixar as vias do OpenStreetMap", str(e),
                   "Tente de novo mais tarde (o servidor do OSM às vezes fica ocupado).",
                   [x["id"] for x in precisa_osm])
-    varre = {s["codigo"] for s in p.get("servicos") or []
-             if _mod_raiz("dimensionamento").tipo_servico(s.get("nome")) == "varricao"}
+    varre = _servicos_de_varricao(p)
     if baixar and vias and any(varre & set(x.get("servicos") or [x["servico"]])
                                for x in precisa_osm):
         try:
@@ -1048,6 +1047,12 @@ def _baixar_base(A, planos, municipio, uf, baixar=True, baixar_fn=None, prog=Non
     A["_vias"] = vias["arquivo"] if vias else None
     A["_limite"] = limite
     return limite, vias
+
+
+def _servicos_de_varricao(perfil):
+    """Códigos dos serviços de varrição manual do edital."""
+    return {s["codigo"] for s in perfil.get("servicos") or []
+            if _mod_raiz("dimensionamento").tipo_servico(s.get("nome")) == "varricao"}
 
 
 def territorio(A, baixar=True, baixar_fn=None, progresso=None, aviso=None, setores_fonte=None):
@@ -1077,6 +1082,12 @@ def territorio(A, baixar=True, baixar_fn=None, progresso=None, aviso=None, setor
             aviso(INFO, "falha_setores", "Sem a população do IBGE",
                   f"Não consegui baixar os setores censitários: {e}",
                   "A divisão usa só os km de vias (sem a população de cada bairro).")
+    if baixar and baixar_fn is None and os.path.exists(setores) and _servicos_de_varricao(A["perfil"]):
+        try:
+            BD.completar_pavimentacao(setores, progresso=prog)
+        except Exception as e:
+            aviso(INFO, "falha_pavimento", "Não consegui ver no Censo quais quadras têm pavimento",
+                  str(e), "O plano sai sem a lista de ruas que podem ser de terra.")
     pontos = os.path.join(base, "bairros_osm.gpkg")
     if baixar and not os.path.exists(pontos):
         prog("Baixando os bairros do OpenStreetMap…")

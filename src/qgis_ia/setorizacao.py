@@ -17,6 +17,7 @@ Varrição manual (frequência "distancia", o padrão)
   Entram todas as vias asfaltadas. Os km são repartidos pelos varredores e o que se ajusta é
   a frequência: 3x por semana no centro, depois 2x, 1x, a cada 15 dias e 1x por mês nos
   lugares afastados; nenhuma via asfaltada fica sem circuito (varredura_por_distancia).
+  Entra também a rua urbana sem asfalto que tem casas e liga ruas varridas (vias_de_ligacao).
 Varrição manual com frequência fixa (SLU e quem escolher)
   km/mês ÷ dias ÷ equipes = km por equipe/dia (o tamanho do circuito). Bairros de
   varrição diária (centro) primeiro; as outras equipes fazem um circuito por dia da
@@ -83,6 +84,7 @@ PISO_PAVIMENTADO = {"asphalt", "paved", "concrete", "chipseal", "paving_stones",
 PISO_SEM_ASFALTO = {"unpaved", "ground", "dirt", "earth", "gravel", "fine_gravel", "compacted",
                     "sand", "grass", "mud", "soil", "clay", "pebblestone", "rock"}
 VIAS_VARRIDAS = VIAS["varricao"] | {"primary_link", "secondary_link", "tertiary_link"}
+PAV_MIN_CENSO = 0.5          # menos que isso das quadras do setor pavimentadas (Censo) = conferir
 RODOVIAS = {"motorway", "motorway_link", "trunk", "trunk_link"}
 ORDEM_DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 NOME_FREQ = {"diaria": "Diária", "trissemanal": "Trissemanal (3x/semana)",
@@ -308,10 +310,76 @@ def asfaltada(s):
     return bool(s.get("urbano")) if p is None else p
 
 
+def vias_de_ligacao(T):
+    """Índices das ruas sem asfalto que entram na varrição (regra do usuário, 2026-12-30): na
+    área urbana, com casas (DENS_MIN_VARRICAO domicílios por km, do IBGE) e que ligam ruas já
+    varridas pela equipe a pé ou pela mecanizada. Rua sem saída não entra. Sem o dado de casas
+    a rua fica fora."""
+    if getattr(T, "_ligacao", None) is not None:
+        return T._ligacao
+    varridos = {n for s in T.segs
+                if s["highway"] == "trunk" or (s["highway"] in VIAS_VARRIDAS and asfaltada(s))
+                for n in (s["u"], s["v"])}
+    ficam = {i for i, s in enumerate(T.segs)
+             if s["highway"] in VIAS_VARRIDAS and s["urbano"] and _piso(s) is False
+             and (s.get("dens_setor") or 0) >= DENS_MIN_VARRICAO}
+    por_no = defaultdict(set)
+    for i in ficam:
+        for n in (T.segs[i]["u"], T.segs[i]["v"]):
+            por_no[n].add(i)
+    # tira as pontas sem saída, uma a uma, até sobrar só o que liga
+    fila = list(ficam)
+    while fila:
+        i = fila.pop()
+        if i not in ficam:
+            continue
+        pontas = (T.segs[i]["u"], T.segs[i]["v"])
+        if pontas[0] == pontas[1] or any(n not in varridos and len(por_no[n]) < 2 for n in pontas):
+            ficam.discard(i)
+            for n in pontas:
+                por_no[n].discard(i)
+                fila.extend(por_no[n])
+    # cada conjunto precisa chegar em duas esquinas varridas (a volta na mesma esquina não liga)
+    T._ligacao, vistos = set(), set()
+    for i in ficam:
+        if i in vistos:
+            continue
+        grupo, pilha = set(), [i]
+        while pilha:
+            j = pilha.pop()
+            if j not in grupo:
+                grupo.add(j)
+                pilha += [k for n in (T.segs[j]["u"], T.segs[j]["v"]) for k in por_no[n]]
+        vistos |= grupo
+        if len({n for j in grupo for n in (T.segs[j]["u"], T.segs[j]["v"])} & varridos) >= 2:
+            T._ligacao |= grupo
+    return T._ligacao
+
+
+def piso_a_conferir(T, idx):
+    """Ruas do serviço com o piso em dúvida, da mais comprida para a mais curta: as sem asfalto
+    que entraram por ligar ruas varridas e as sem informação de piso em setor onde o Censo viu
+    menos da metade das quadras com via pavimentada. [{"via", "bairro", "km", "motivo", "terra"}]"""
+    soma = defaultdict(float)
+    for i in idx:
+        s = T.segs[i]
+        terra, pav = _piso(s) is False, s.get("pav_setor")
+        if terra or (_piso(s) is None and pav is not None and pav < PAV_MIN_CENSO):
+            b = T.bairros[s["bairro"]]["nome"] if T.bairros and s["bairro"] >= 0 else ""
+            soma[(s["nome"] or "(sem nome)", b, terra)] += s["km"]
+    return [{"via": v, "bairro": b, "km": km, "terra": terra, "motivo":
+             "Marcada como sem asfalto no OpenStreetMap; entrou por ligar ruas varridas" if terra
+             else "Sem informação de piso; no Censo 2022 a maioria das quadras do setor não é "
+                  "pavimentada"}
+            for (v, b, terra), km in sorted(soma.items(), key=lambda x: (-x[1], x[0]))]
+
+
 def vias_do_servico(T, tipo, par):
     out = []
     if tipo == "varricao" and par.get("frequencia") == DM.POR_DISTANCIA:
-        return [i for i, s in enumerate(T.segs) if s["highway"] in VIAS_VARRIDAS and asfaltada(s)
+        liga = vias_de_ligacao(T)
+        return [i for i, s in enumerate(T.segs)
+                if s["highway"] in VIAS_VARRIDAS and (asfaltada(s) or i in liga)
                 and not (T.bairros and s["bairro"] >= 0
                          and T.bairros[s["bairro"]].get("frequencia") == "nao")]
     for i, s in enumerate(T.segs):
@@ -971,7 +1039,12 @@ def _contas_distancia(T, plano, itens):
     feito = sum(km * VEZES_MES[f] for f, (km, _) in grupos.items())
     plano["km_mes_feito"] = feito
     c = plano["contas"]
-    c.append(f"{_br(km_tot)} km de vias asfaltadas ÷ {varredores} varredores = "
+    plano["conferir"] = piso_a_conferir(T, plano["idx"])
+    km_terra = sum(x["km"] for x in plano["conferir"] if x["terra"])
+    quais = ("km de vias asfaltadas" if not km_terra else
+             f"km de vias ({_br(km_tot - km_terra)} asfaltadas e {_br(km_terra)} sem asfalto que "
+             "ligam ruas varridas)")
+    c.append(f"{_br(km_tot)} {quais} ÷ {varredores} varredores = "
              f"{_br(km_tot / varredores)} km de rua para cada um manter.")
     c.append(f"Cada equipe faz um circuito por dia, de {_br(medio)} km de rua em média "
              f"({_br(medio / por_equipe)} km por varredor).")
@@ -995,12 +1068,14 @@ def _contas_distancia(T, plano, itens):
             f"Cada varredor faria {_br(sarjeta)} km de sarjeta por dia (os dois lados da rua). "
             f"Para ficar em {_br(DM.SARJETA_MAX_KM)} km seriam "
             f"{math.ceil(varredores * sarjeta / DM.SARJETA_MAX_KM)} varredores por dia.")
-    fora = defaultdict(float)
-    for s in T.segs:
+    fora, liga = defaultdict(float), vias_de_ligacao(T)
+    for i, s in enumerate(T.segs):
         if s["highway"] in RODOVIAS:
             fora["rodovia"] += s["km"]
         elif s["highway"] not in VIAS_VARRIDAS:
             fora["interna"] += s["km"]
+        elif i in liga:
+            continue
         elif not asfaltada(s):
             fora["terra" if _piso(s) is False else "rural"] += s["km"]
         elif _piso(s) is None:
@@ -1015,6 +1090,17 @@ def _contas_distancia(T, plano, itens):
         plano["avisos_internos"].append(
             f"{_br(fora['suposta'], 0)} km de ruas da área urbana não têm o piso informado no "
             "OpenStreetMap e foram considerados asfaltados: conferir.")
+    if km_terra >= 0.05:
+        plano["avisos_internos"].append(
+            f"{_br(km_terra)} km de ruas sem asfalto entraram por ligar ruas varridas. Se o edital "
+            "só pagar via pavimentada, confirme com o órgão. A lista está na planilha dos circuitos, "
+            "aba \"Conferir piso\".")
+    km_censo = sum(x["km"] for x in plano["conferir"] if not x["terra"])
+    if km_censo >= 0.05:
+        plano["avisos_internos"].append(
+            f"{_br(km_censo)} km de ruas sem informação de piso ficam em setores onde o Censo 2022 "
+            "viu a maioria das quadras sem pavimento: podem ser de terra. A lista está na planilha "
+            "dos circuitos, aba \"Conferir piso\".")
 
 
 def _perto_primeiro(circuitos, ponto):
@@ -2173,7 +2259,15 @@ def planilha(destino, res, nomes_servicos=None):
                 wi.append([c, ci["codigo"], it["ordem"], it["via"],
                            "serviço" if it["servico"] else "deslocamento",
                            it["dupla"] or None, round(it["km"], 3)])
-    for w in (ws, wc, wi):
+    abas = [ws, wc, wi]
+    piso = [(c, x) for c, r in res.items() for x in r["plano"].get("conferir") or []]
+    if piso:
+        wp = wb.create_sheet("Conferir piso")
+        wp.append(["Serviço", "Rua", "Bairro", "km", "Por que conferir"])
+        for c, x in piso:
+            wp.append([c, x["via"], x["bairro"], round(x["km"], 3), x["motivo"]])
+        abas.append(wp)
+    for w in abas:
         for cel in w[1]:
             cel.font = Font(bold=True)
         w.freeze_panes = "A2"

@@ -2,10 +2,13 @@
 """Dados de base baixados da internet quando a pasta do contrato não tem:
 
 - limite do município (IBGE, API de malhas — oficial e atualizada);
-- vias (OpenStreetMap, pela Overpass API), recortadas no limite do município.
+- vias (OpenStreetMap, pela Overpass API), recortadas no limite do município;
+- setores do Censo 2022 (IBGE): população, domicílios e quadras com via pavimentada.
 
 Ficam em <pasta>/App_Qgis/Base/ e só são baixados uma vez. Sem QGIS (osgeo + urllib).
 """
+import csv
+import io
 import json
 import math
 import os
@@ -13,6 +16,7 @@ import time
 import unicodedata
 import urllib.parse
 import urllib.request
+import zipfile
 
 from osgeo import gdal, ogr, osr
 
@@ -513,6 +517,54 @@ def setores_ibge(pasta, limite, epsg=None, fonte=None):
         gdal.SetConfigOption("GDAL_HTTP_USERAGENT", antes)
     os.replace(tmp, destino)
     return destino
+
+
+# Censo 2022, características do entorno: quadras (faces) por setor, vistas no local
+IBGE_ENTORNO = ("https://ftp.ibge.gov.br/Censos/Censo_Demografico_2022/Agregados_por_Setores_"
+                "Censitarios_Caracteristicas_urbanisticas_do_entorno_dos_domicilios/"
+                "Agregados_por_Setor_csv/Agregados_por_setores_entorno_faces_BR.zip")
+ENTORNO_PAV, ENTORNO_SEM_PAV = "V05406", "V05407"      # face com via pavimentada: sim / não
+
+
+def completar_pavimentacao(setores, baixar=_baixar, progresso=None):
+    """Grava em cada setor quantas quadras têm e quantas não têm via pavimentada (campos
+    quadras_pav e quadras_sem_pav). Devolve True se gravou. Se a internet falhar os campos não
+    são criados, e da próxima vez o app tenta de novo. O IBGE esconde o dado de setor com poucos
+    domicílios ("X"): fica vazio."""
+    ds = ogr.Open(setores)
+    lyr = ds.GetLayer(0)
+    defn = lyr.GetLayerDefn()
+    if defn.GetFieldIndex("quadras_pav") >= 0 or defn.GetFieldIndex("CD_SETOR") < 0:
+        return False
+    # o código do setor às vezes vem com uma letra no fim ("P" = preliminar)
+    fids = {(f.GetField("CD_SETOR") or "")[:15]: f.GetFID() for f in lyr}
+    ds = lyr = None
+    if progresso:
+        progresso("Baixando do Censo quais quadras têm via pavimentada…")
+    achados = {}
+    with zipfile.ZipFile(io.BytesIO(baixar(IBGE_ENTORNO))) as z:
+        nome = next(n for n in z.namelist() if n.lower().endswith(".csv"))
+        with z.open(nome) as arq:
+            for lin in csv.DictReader(io.TextIOWrapper(arq, "latin-1"), delimiter=";"):
+                fid = fids.get(lin["COD_SETOR_M22FINAL"][:15])
+                sim, nao = lin[ENTORNO_PAV], lin[ENTORNO_SEM_PAV]
+                if fid is not None and sim.isdigit() and nao.isdigit():
+                    achados[fid] = (int(sim), int(nao))
+    ds = ogr.Open(setores, 1)
+    if ds is None:
+        raise OSError(f"Não consegui abrir {setores} para gravar as quadras pavimentadas.")
+    lyr = ds.GetLayer(0)
+    for n in ("quadras_pav", "quadras_sem_pav"):
+        lyr.CreateField(ogr.FieldDefn(n, ogr.OFTInteger))
+    lyr.StartTransaction()
+    for fid, (sim, nao) in achados.items():
+        f = lyr.GetFeature(fid)
+        f.SetField("quadras_pav", sim)
+        f.SetField("quadras_sem_pav", nao)
+        lyr.SetFeature(f)
+    lyr.CommitTransaction()
+    ds = None
+    return True
 
 
 _UF_COD = {"11": "RO", "12": "AC", "13": "AM", "14": "RR", "15": "PA", "16": "AP", "17": "TO",
