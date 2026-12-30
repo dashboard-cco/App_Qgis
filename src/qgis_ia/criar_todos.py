@@ -1184,7 +1184,7 @@ def dimensionar(A, ids=None, municipio=None, uf=None, params=None, baixar=True, 
         item = {"chave": chave, "servico": c, "lote": lote, "nome": nome, "par": par,
                 "conta": DM.resumo_parametros(par), "plano": None}
         if T is not None:
-            pl = SZ.planejar(T, par["tipo"], par)
+            pl = SZ.planejar(T, par["tipo"], par, mecanizada=SZ.vias_da_mecanizada(T, p, lote))
             item["plano"] = {
                 "circuitos": pl["circuitos"], "slots": pl["slots"],
                 "slots_usados": pl.get("slots_usados"), "km_vias": pl["km_vias"],

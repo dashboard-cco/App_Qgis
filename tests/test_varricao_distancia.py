@@ -377,6 +377,72 @@ def censo_na_base(pasta):
           "Censo: não baixa de novo")
 
 
+def mecanizada_e_pedacos_soltos():
+    """Sai da varrição manual a avenida da mecanizada, a sobra dela e o pedaço solto."""
+    av = "Avenida A"
+    base = [trecho(0, 0, 1000, 0), trecho(1000, 0, 1000, 2000, tipo="primary", nome=av)]
+    casos = {      # nome: (trechos, vai para onde)
+        "resto curto na avenida": ([trecho(1000, 2000, 1040, 2000)], "mec"),
+        "alça da avenida": ([trecho(1000, 2000, 1200, 2000, tipo="primary_link")], "mec"),
+        "sobra com o nome da avenida": ([trecho(1000, 2000, 1200, 2000, nome=av)], "mec"),
+        "rua curta na avenida": ([trecho(1000, 2000, 1200, 2000, nome="Rua B")], None),
+        "alça comprida": ([trecho(1000, 2000, 1400, 2000, tipo="primary_link")], None),
+        "pedaço solto": ([trecho(5000, 0, 5250, 0)], "soltas"),
+        "bairro afastado": ([trecho(5000, 0, 5200, 0), trecho(5200, 0, 5200, 200)], None),
+        "avenida rural, fora da mecanizada": ([trecho(1000, 2000, 1000, 3000, tipo="primary",
+                                                      urbano=False)], None),
+        "rua que encosta em outra por falha do desenho": ([trecho(0, 1, 0, 200)], None),
+    }
+    for nome, (segs, onde) in casos.items():
+        T = Rede(base + segs)
+        idx = SZ.vias_do_servico(T, "varricao", {"frequencia": "distancia"})
+        novos = list(range(2, 2 + len(segs)))
+        fica, fora = SZ.limpar_vias(T, idx, SZ.vias_do_servico(T, "varricao_mec", {}))
+        quer = {"mec": {1}, "soltas": set()}
+        if onde:
+            quer[onde] |= set(novos)
+        check(fica == [0] + ([] if onde else novos) and fora == quer, f"{nome}: {fica} {fora}")
+    T = Rede(base + casos["pedaço solto"][0])
+    fica, fora = SZ.limpar_vias(T, [0, 1, 2], [])
+    check(fica == [0, 1] and fora == {"mec": set(), "soltas": {2}},
+          "sem mecanizada no contrato: a avenida fica com a equipe a pé")
+
+    def contrato(nome, lotes):
+        return {"servicos": [{"codigo": "1", "nome": "Varrição manual de vias", "lotes": []},
+                             {"codigo": "2", "nome": nome, "lotes": lotes}]}
+    mec = "Varrição mecanizada de vias"
+    achou = [SZ.vias_da_mecanizada(T, contrato(n, lt), "1") for n, lt in (
+        (mec, ["1"]), (mec, ["Lote 01"]), (mec, []), (mec, ["2"]), ("Coleta seletiva", ["1"]))]
+    check(achou == [[1], [1], [1], [], []], f"mecanizada só do lote do plano: {achou}")
+
+
+def contrato_com_mecanizada(T):
+    """O plano manual e o mecanizado do mesmo contrato não repetem rua."""
+    P = {"contrato": {"titulo": "Edital 1"}, "regras": [], "recursos": [], "servicos": [
+        {"codigo": "1.6", "sigla": "", "nome": "Varrição manual de vias", "lotes": ["1"],
+         "frequencia": "", "unidade_medida": "km eixo"},
+        {"codigo": "1.7", "sigla": "", "nome": "Varrição mecanizada de vias", "lotes": ["1"],
+         "frequencia": "", "unidade_medida": "km eixo"}]}
+    avenida = [i for i, s in enumerate(T.segs) if s["nome"] in ("Rua 12", "trunk")]
+    for i in avenida[:-1]:
+        T.segs[i]["highway"] = "primary"
+    par = {"1.6": {"tipo": "varricao", "frequencia": "distancia", "equipes": 5, "varredores": 40,
+                   "km_mes": 900.0, "lados": 1, "dias_semana": 5, "dias_mes": 22},
+           "1.7": {"tipo": "varricao_mec", "maquinas": 1, "turno": "Noturno", "km_mes": 400.0,
+                   "lados": 1, "dias_mes": 22}}
+    res = SZ.setorizar(P, ["1.6", "1.7"], "1", T, par, rotear=False)
+    ruas = {c: {i for ci in res[c]["circuitos"] for i in ci["idx"]} for c in res}
+    check(ruas["1.7"] == set(avenida) and not ruas["1.6"] & ruas["1.7"] and len(ruas["1.6"]) > 1000,
+          f"nenhuma rua nos dois planos: {len(ruas['1.6'])} e {len(ruas['1.7'])}")
+    pl, km = res["1.6"]["plano"], sum(T.segs[i]["km"] for i in avenida[:-1])
+    check(any("mecanizada" in x and f"{km:.1f}".replace(".", ",") in x for x in pl["contas"]),
+          f"a conta diz os km que ficam com a mecanizada: {pl['contas']}")
+    so = SZ.setorizar(dict(P, servicos=P["servicos"][:1]), ["1.6"], "1", T, par, rotear=False)
+    check(set(avenida[:-1]) <= {i for ci in so["1.6"]["circuitos"] for i in ci["idx"]}
+          and not any("mecanizada" in x for x in so["1.6"]["plano"]["contas"]),
+          "contrato sem mecanizada: a avenida é varrida a pé")
+
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     v_, b_, l_ = cidade(tmp)
     conta_dos_circuitos()
@@ -385,6 +451,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     ruas_de_terra_que_ligam()
     alerta_do_censo()
     censo_na_base(tmp)
+    mecanizada_e_pedacos_soltos()
     cidade_inteira(TE.Territorio(v_, l_, None, b_))
+    contrato_com_mecanizada(TE.Territorio(v_, l_, None, b_))
 print(f"{len(FALHAS)} falha(s)")
 sys.exit(1 if FALHAS else 0)

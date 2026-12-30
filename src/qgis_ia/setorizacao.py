@@ -18,6 +18,7 @@ Varrição manual (frequência "distancia", o padrão)
   a frequência: 3x por semana no centro, depois 2x, 1x, a cada 15 dias e 1x por mês nos
   lugares afastados; nenhuma via asfaltada fica sem circuito (varredura_por_distancia).
   Entra também a rua urbana sem asfalto que tem casas e liga ruas varridas (vias_de_ligacao).
+  Saem as avenidas que a mecanizada do mesmo lote já faz e os pedaços soltos (limpar_vias).
 Varrição manual com frequência fixa (SLU e quem escolher)
   km/mês ÷ dias ÷ equipes = km por equipe/dia (o tamanho do circuito). Bairros de
   varrição diária (centro) primeiro; as outras equipes fazem um circuito por dia da
@@ -32,6 +33,7 @@ Ordem de passagem: roteirizacao.rota (percurso que passa por todas as vias do ci
 Sem QGIS (osgeo + shapely + numpy + networkx).
 """
 import math
+import re
 import unicodedata
 from collections import defaultdict
 
@@ -39,6 +41,7 @@ import numpy as np
 from osgeo import ogr
 from shapely.geometry import MultiLineString, MultiPoint
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
 try:
     from . import dimensionamento as DM
@@ -85,6 +88,9 @@ PISO_SEM_ASFALTO = {"unpaved", "ground", "dirt", "earth", "gravel", "fine_gravel
                     "sand", "grass", "mud", "soil", "clay", "pebblestone", "rock"}
 VIAS_VARRIDAS = VIAS["varricao"] | {"primary_link", "secondary_link", "tertiary_link"}
 PAV_MIN_CENSO = 0.5          # menos que isso das quadras do setor pavimentadas (Censo) = conferir
+SOLTA_KM = 0.3               # pedaço de rua mais curto que isso, sem ligação = solto
+RESTO_KM = 0.06              # pedaço mais curto que isso preso só na avenida da mecanizada
+ENCOSTA_M = 2.0              # ponta a menos disso de outra rua: falha do desenho, não é solta
 RODOVIAS = {"motorway", "motorway_link", "trunk", "trunk_link"}
 ORDEM_DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 NOME_FREQ = {"diaria": "Diária", "trissemanal": "Trissemanal (3x/semana)",
@@ -400,6 +406,74 @@ def vias_do_servico(T, tipo, par):
     return out
 
 
+def vias_da_mecanizada(T, p, lote):
+    """Índices das vias que a varrição mecanizada do contrato faz no lote (nenhuma se não há)."""
+    def num(x):
+        m = re.search(r"\d+", str(x))
+        return str(int(m.group())) if m else str(x).strip()
+    for s in p.get("servicos") or []:
+        lotes = {num(x) for x in s.get("lotes") or []}
+        if tipo_servico(s.get("nome")) == "varricao_mec" and (not lotes or num(lote) in lotes):
+            return vias_do_servico(T, "varricao_mec", {})
+    return []
+
+
+def _pedacos(T, idx):
+    """Os conjuntos de ruas ligadas entre si pelas esquinas."""
+    por_no, vistos, out = defaultdict(list), set(), []
+    for i in idx:
+        por_no[T.segs[i]["u"]].append(i)
+        por_no[T.segs[i]["v"]].append(i)
+    for i in idx:
+        if i in vistos:
+            continue
+        pedaco, pilha = [], [i]
+        vistos.add(i)
+        while pilha:
+            j = pilha.pop()
+            pedaco.append(j)
+            for k in por_no[T.segs[j]["u"]] + por_no[T.segs[j]["v"]]:
+                if k not in vistos:
+                    vistos.add(k)
+                    pilha.append(k)
+        out.append(pedaco)
+    return out
+
+
+def limpar_vias(T, idx, mecanizada=()):
+    """Tira da varrição manual o que a equipe a pé não faz (regra do usuário, 2026-12-30): as
+    vias da mecanizada, a sobra delas (alças e restos curtos) e os pedaços soltos, que não
+    ligam em outra rua. Devolve (índices que ficam, {"mec": tiradas, "soltas": tiradas})."""
+    mec = set(mecanizada)
+    fora = {"mec": mec & set(idx), "soltas": set()}
+    nos = {n for i in mec for n in (T.segs[i]["u"], T.segs[i]["v"])}
+    nomes = {T.segs[i]["nome"] for i in mec} - {"", None}
+    fica, soltos = [], []
+    for ped in _pedacos(T, [i for i in idx if i not in mec]):
+        km = _km(T, ped)
+        if any(n in nos for i in ped for n in (T.segs[i]["u"], T.segs[i]["v"])):
+            sobra = all(T.segs[i]["highway"].endswith("_link") or T.segs[i]["nome"] in nomes
+                        for i in ped)
+            if km < RESTO_KM or (km < SOLTA_KM and sobra):
+                fora["mec"].update(ped)
+                continue
+        elif km < SOLTA_KM:
+            soltos.append(ped)
+            continue
+        fica += ped
+    geoms = [T.segs[i]["geom"] for i in fica]
+    arv = STRtree(geoms) if geoms else None
+    for ped in soltos:
+        encosta = arv is not None and any(
+            geoms[int(arv.nearest(T.segs[i]["geom"]))].distance(T.segs[i]["geom"]) < ENCOSTA_M
+            for i in ped)
+        if encosta:
+            fica += ped
+        else:
+            fora["soltas"].update(ped)
+    return sorted(fica), fora
+
+
 def _freq_bairro(T, b, par, usa_arquivo):
     nome = _sa(T.bairros[b]["nome"]).split()
     palavras = [w.strip() for w in _sa(par.get("diaria_em")).split(",") if w.strip()]
@@ -445,11 +519,12 @@ def _juntar(T, grupos, need_min=JUNTAR_ABAIXO):
     return [grupos[gi] for gi in sorted(vivos)]
 
 
-def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
-    """Dimensionamento: grupos (bairros) com nº de circuitos e a conta da frota."""
+def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True, mecanizada=()):
+    """Dimensionamento: grupos (bairros) com nº de circuitos e a conta da frota. mecanizada: as
+    vias que a varrição mecanizada do contrato já faz (vias_da_mecanizada)."""
     par = DM.converter(par)
     if tipo == "varricao" and par.get("frequencia") == DM.POR_DISTANCIA and T.bairros:
-        return varredura_por_distancia(T, par, idx)
+        return varredura_por_distancia(T, par, idx, mecanizada)
     idx = vias_do_servico(T, tipo, par) if idx is None else idx
     carga = T.carga(idx)
     pop_tot = sum(carga.values()) or 1.0
@@ -948,10 +1023,13 @@ def _circuitos_por_area(kms, n):
     return out
 
 
-def varredura_por_distancia(T, par, idx=None):
+def varredura_por_distancia(T, par, idx=None, mecanizada=()):
     """Varrição de todas as vias asfaltadas: km ÷ varredores e a frequência ajustada, de 3x por
     semana no centro até 1x por mês longe (regra do usuário, 2026-12-29)."""
-    idx = vias_do_servico(T, "varricao", par) if idx is None else list(idx)
+    tiradas = {"mec": set(), "soltas": set()}
+    if idx is None:
+        idx, tiradas = limpar_vias(T, vias_do_servico(T, "varricao", par), mecanizada)
+    idx = list(idx)
     ds, dm = max(1, min(7, int(par["dias_semana"]))), DM.dias_mes(par)
     varredores = max(1, int(par.get("varredores") or 1))
     equipes = varredores if por_varredor(par) else max(1, int(par["equipes"]))
@@ -972,7 +1050,7 @@ def varredura_por_distancia(T, par, idx=None):
     plano = {"tipo": "varricao", "modo": DM.POR_DISTANCIA, "par": par, "cap_km": cap, "cap_t": 1.0,
              "slots": equipes, "km_vias": km_tot, "alertas": al, "avisos_internos": internos,
              "contas": [], "grupos": [], "idx": idx, "carga": carga, "pop": pop, "t_dia": 0.0,
-             "dias_semana": ds, "vpc": 1, "circuitos": 0, "slots_usados": 0}
+             "dias_semana": ds, "vpc": 1, "tiradas": tiradas, "circuitos": 0, "slots_usados": 0}
     if not idx:
         return plano
     n = repartir_frequencias(km_tot, cap, equipes, ds, int(par.get("equipes_centro") or 0))
@@ -1046,6 +1124,10 @@ def _contas_distancia(T, plano, itens):
              "ligam ruas varridas)")
     c.append(f"{_br(km_tot)} {quais} ÷ {varredores} varredores = "
              f"{_br(km_tot / varredores)} km de rua para cada um manter.")
+    tiradas = plano.get("tiradas") or {"mec": set(), "soltas": set()}
+    if tiradas["mec"]:
+        c.append(f"Outros {_br(_km(T, tiradas['mec']))} km de avenidas e seus acessos ficam com a "
+                 "varrição mecanizada.")
     c.append(f"Cada equipe faz um circuito por dia, de {_br(medio)} km de rua em média "
              f"({_br(medio / por_equipe)} km por varredor).")
     c.append("Frequência do centro para fora: " + "; ".join(
@@ -1070,6 +1152,8 @@ def _contas_distancia(T, plano, itens):
             f"{math.ceil(varredores * sarjeta / DM.SARJETA_MAX_KM)} varredores por dia.")
     fora, liga = defaultdict(float), vias_de_ligacao(T)
     for i, s in enumerate(T.segs):
+        if i in tiradas["mec"] or i in tiradas["soltas"]:
+            continue
         if s["highway"] in RODOVIAS:
             fora["rodovia"] += s["km"]
         elif s["highway"] not in VIAS_VARRIDAS:
@@ -1086,6 +1170,11 @@ def _contas_distancia(T, plano, itens):
         ("interna", "de vias internas (condomínios, estacionamentos, acessos)")) if fora[k] >= 0.5]
     if textos:
         plano["avisos_internos"].append("Ficaram fora da varrição manual: " + "; ".join(textos) + ".")
+    km_solto = _km(T, tiradas["soltas"])
+    if km_solto >= 0.05:
+        plano["avisos_internos"].append(
+            f"{_br(km_solto)} km de pedaços de rua soltos (menos de {SOLTA_KM * 1000:.0f} m, sem "
+            "ligação com outra rua) ficaram fora: conferir no mapa se algum deve ser varrido.")
     if fora["suposta"] >= 0.5:
         plano["avisos_internos"].append(
             f"{_br(fora['suposta'], 0)} km de ruas da área urbana não têm o piso informado no "
@@ -2042,7 +2131,7 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
         if not par:
             continue
         tipo = par["tipo"]
-        plano = planejar(T, tipo, par)
+        plano = planejar(T, tipo, par, mecanizada=vias_da_mecanizada(T, p, lote))
         if not plano["circuitos"]:
             continue
         circ = dividir(T, plano)

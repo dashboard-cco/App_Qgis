@@ -109,7 +109,10 @@ serviço **antes** de criar, com os valores do edital (dá para mudar e *Recalcu
   rodovia e via interna ficam fora, com aviso. A rua sem asfalto entra quando é urbana, tem casas e
   liga ruas varridas; o Censo 2022 aponta as que podem ser de terra (aba "Conferir piso" da
   planilha). Ver
-  [docs/decision-2026-12-30-ruas-sem-asfalto-que-ligam.md](docs/decision-2026-12-30-ruas-sem-asfalto-que-ligam.md). O campo *equipes no centro* muda quantas equipes
+  [docs/decision-2026-12-30-ruas-sem-asfalto-que-ligam.md](docs/decision-2026-12-30-ruas-sem-asfalto-que-ligam.md).
+  Saem as avenidas que a mecanizada do lote já varre e os pedaços soltos com menos de 300 m; ver
+  [docs/decision-2026-12-30-sem-mecanizada-nem-pedacos-soltos.md](docs/decision-2026-12-30-sem-mecanizada-nem-pedacos-soltos.md).
+  O campo *equipes no centro* muda quantas equipes
   ficam com 3x e 2x. Edital em "km eixo" conta a rua uma vez; nos outros o km é de sarjeta (os
   dois lados). Ver
   [docs/decision-2026-12-29-varricao-por-distancia.md](docs/decision-2026-12-29-varricao-por-distancia.md).
