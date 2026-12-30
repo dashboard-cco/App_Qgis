@@ -103,9 +103,15 @@ serviço **antes** de criar, com os valores do edital (dá para mudar e *Recalcu
   diário, 2 trissemanais (`-SQS` seg/qua/sex e `-TQS` ter/qui/sáb, vizinhos), 3 bissemanais
   ou 6 semanais. Se a frota não der, o app avisa quanto passa da capacidade (ponto para o
   órgão).
-- **Varrição manual (feita a pé):** km/mês ÷ dias ÷ equipes = km por equipe/dia. O km do
-  edital é de **sarjeta** (campo *Sarjetas por via* = 2: cada rua conta os dois lados; use 1
-  se o edital medir km de rua). Só entram ruas com casas (setor do IBGE com pelo menos 15
+- **Varrição manual, todas as vias asfaltadas (padrão desde 29/12/2026):** km total ÷ varredores,
+  ajustando a **frequência** do centro para fora: 3x por semana, 2x, 1x, a cada 15 dias e 1x por
+  mês nos lugares mais afastados; sem circuito diário. O piso vem do OpenStreetMap; terra,
+  rodovia e via interna ficam fora, com aviso. O campo *equipes no centro* muda quantas equipes
+  ficam com 3x e 2x. Edital em "km eixo" conta a rua uma vez; nos outros o km é de sarjeta (os
+  dois lados). Ver
+  [docs/decision-2026-12-29-varricao-por-distancia.md](docs/decision-2026-12-29-varricao-por-distancia.md).
+- **Varrição manual com frequência fixa (opção na tela):** km/mês ÷ dias ÷ equipes = km por
+  equipe/dia. Só entram ruas com casas (setor do IBGE com pelo menos 15
   domicílios por km de via): estradas e vias sem calçada ficam de fora. Bairros de varrição
   diária (centro) primeiro; nas outras equipes, as ruas de cada bairro são escolhidas
   **juntas** (começa na avenida mais movimentada e cresce rua vizinha por rua vizinha), para
@@ -275,4 +281,5 @@ No QGIS: *Complementos → Gerenciar e instalar complementos → Instalar a part
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_parametros_varricao.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_decisoes.py
 "C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_escala.py
+"C:\Program Files\QGIS 3.44.15\bin\python-qgis-ltr.bat" tests\test_varricao_distancia.py
 ```

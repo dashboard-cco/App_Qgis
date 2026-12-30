@@ -7,7 +7,8 @@ Vêm do edital (perfil + textos lidos) e o usuário pode mudar na tela do Criar 
   circuito, velocidade de coleta, viagens por turno, carga por viagem e quantidade mensal
   (t) → capacidade de cada circuito (km e t) → nº de circuitos → divisão pelos bairros;
 - varrição manual: equipes simultâneas, varredores, km por mês e dias por mês → km por
-  equipe/dia e por dupla → circuitos;
+  equipe/dia e por dupla → circuitos; todas as vias asfaltadas entram, e a frequência cai do
+  centro (3x por semana) para fora (1x por mês);
 - varrição mecanizada: varredeiras, km por mês, dias por mês → km por máquina/noite;
 - zona (drenagem, capina…): uma área por veículo/equipe.
 
@@ -64,8 +65,11 @@ CAMPOS = {
                            "edital ÷ equipes)", float),
         ("dias_mes", "Dias de varrição por mês", int),
         ("dias_semana", "Dias de varrição por semana", int),
-        ("diaria_em", "Varrição diária nos bairros com o nome", str),
-        ("frequencia", "Frequência nos demais bairros", str),
+        ("frequencia", "Frequência: distancia (3x por semana no centro, caindo até 1x por mês nos "
+                       "bairros afastados) ou fixa (semanal, bissemanal, trissemanal)", str),
+        ("centro_em", "Bairro do centro, de onde a frequência começa a cair", str),
+        ("equipes_centro", "Equipes no centro, com 3x e 2x por semana (0 = o app escolhe)", int),
+        ("diaria_em", "Só na frequência fixa: varrição diária nos bairros com o nome", str),
         ("recolhimento", "Recolhimento dos resíduos: separado (caminhões só da varrição) ou "
                          "p1 (junto com a coleta convencional, sem caminhão próprio)", str),
         ("veiculos_recolhimento", "Caminhões só para o recolhimento (modo separado)", int),
@@ -236,6 +240,39 @@ def t_mes_total(par):
 M_SARJETA_VARREDOR = 4000.0
 
 
+# Decisão do usuário (2026-12-29): a varrição atende todas as vias asfaltadas; os km são
+# repartidos pelos varredores e o que se ajusta é a frequência, de 3x por semana no centro até
+# 1x por mês nos lugares afastados, sem varrição diária.
+POR_DISTANCIA = "distancia"
+SARJETA_MAX_KM = 3.3         # km de sarjeta que um varredor faz por dia
+
+
+def dias_mes(par):
+    """Dias de varrição no mês que cabem nos dias da semana do serviço (5 → 22, 6 → 26)."""
+    try:
+        cabem = round(int(par.get("dias_semana") or 7) * 52 / 12)
+        return max(1, min(int(par.get("dias_mes") or cabem), cabem))
+    except (TypeError, ValueError):
+        return 26
+
+
+def lados_do_edital(servico):
+    """Km de eixo mede a rua uma vez (1); sem essa indicação, o km é de sarjeta: 2 por rua."""
+    return 1 if "eixo" in _sa((servico or {}).get("unidade_medida")) else 2
+
+
+def regra_por_distancia(par, p, servico):
+    """Varrição salva antes da regra acima, ainda com os valores que o app punha sozinho (diária
+    no centro e semanal no resto): passa para a regra nova e para a unidade do edital."""
+    if par.get("tipo") != "varricao" or "centro_em" in par or eh_slu(p) or \
+            float(par.get("m_por_varredor") or 0) > 0 or \
+            (par.get("frequencia"), par.get("diaria_em")) != ("semanal", "centro"):
+        return par
+    s = next((x for x in p.get("servicos") or [] if x["codigo"] == servico), {})
+    return dict(par, frequencia=POR_DISTANCIA, centro_em="centro", equipes_centro=0,
+                lados=lados_do_edital(s))
+
+
 def eh_slu(p):
     """Contrato do SLU-DF (Pregão 90005): vale o Roteiro de elaboração dos planos."""
     return "90005" in json.dumps((p or {}).get("contrato", {}), ensure_ascii=False)
@@ -311,10 +348,13 @@ def _padrao(p, servico, lote, pasta=None, qtds=None):
         if not eq:
             eq = max(1, round(varr / 8)) if varr else 1
         return {"tipo": "varricao", "equipes": eq, "varredores": varr or eq * 6,
-                "km_mes": quantidade(qtds, s.get("nome"), ("km",)) or 0.0, "lados": 2,
+                "km_mes": quantidade(qtds, s.get("nome"), ("km",)) or 0.0,
+                "lados": lados_do_edital(s),
                 "m_por_varredor": M_SARJETA_VARREDOR if eh_slu(p) else 0.0,
                 "dias_mes": 30 if domingo else 26, "dias_semana": 7 if domingo else 6,
-                "diaria_em": "centro", "frequencia": "semanal",
+                "diaria_em": "centro",
+                "frequencia": "semanal" if eh_slu(p) else POR_DISTANCIA,
+                "centro_em": "centro", "equipes_centro": 0,
                 "recolhimento": "separado",
                 # SLU: ~10 caminhões só de recolhimento no plano atual (usuário, 2026-12-03)
                 "veiculos_recolhimento": VEICULOS_RECOLHIMENTO_SLU if eh_slu(p) else 0}
@@ -324,7 +364,8 @@ def _padrao(p, servico, lote, pasta=None, qtds=None):
         continua = "continu" in _sa(freq) or "fins de semana" in _sa(freq) or domingo
         return {"tipo": "varricao_mec", "maquinas": maq,
                 "turno": "Noturno" if (vn or "noturn" in _sa(freq)) else "Diurno",
-                "km_mes": quantidade(qtds, s.get("nome"), ("km",)) or 0.0, "lados": 2,
+                "km_mes": quantidade(qtds, s.get("nome"), ("km",)) or 0.0,
+                "lados": lados_do_edital(s),
                 "dias_mes": 30 if continua else 26}
     return {"tipo": "zona", "equipes": len(veic) or 1}
 
@@ -421,12 +462,12 @@ def _resumo(par):
                 f"{par['varredores']} varredores → {par['varredores']} circuitos por dia.",
                 linha_recolhimento(par)]
     if t == "varricao":
-        kd = float(par["km_mes"]) / max(1, int(par["dias_mes"]))
+        kd = float(par["km_mes"]) / dias_mes(par)
         ke = kd / max(1, int(par["equipes"]))
         dup = max(1, int(par["varredores"]) // max(1, int(par["equipes"])) // 2)
         la = _lados(par)
         kv = kd / max(1, int(par["varredores"]))
-        lin = [f"{float(par['km_mes']):.0f} km/mês ÷ {par['dias_mes']} dias = {kd:.1f} km/dia.",
+        lin = [f"{float(par['km_mes']):.0f} km/mês ÷ {dias_mes(par)} dias = {kd:.1f} km/dia.",
                f"{par['equipes']} equipes → {ke:.1f} km por equipe/dia; {dup} duplas por equipe "
                f"→ {ke / dup:.1f} km por dupla/dia ({kv:.2f} km por varredor).",
                (f"O km é de sarjeta (os 2 lados da rua): cada equipe varre {ke / la:.1f} km de rua "

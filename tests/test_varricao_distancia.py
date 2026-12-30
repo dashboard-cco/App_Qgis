@@ -1,0 +1,266 @@
+# -*- coding: utf-8 -*-
+"""Varrição de todas as vias asfaltadas, com a frequência caindo do centro para fora (cidade
+inventada)."""
+import json
+import math
+import os
+import sys
+import tempfile
+from collections import Counter, defaultdict
+
+SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "qgis_ia")
+sys.path[:0] = [SRC, os.path.join(SRC, "actions")]
+from osgeo import ogr, osr  # noqa: E402
+
+ogr.UseExceptions()
+import base_dados as BD  # noqa: E402
+import criar_todos as CT  # noqa: E402
+import dimensionamento as DM  # noqa: E402
+import setorizacao as SZ  # noqa: E402
+import territorio as TE  # noqa: E402
+
+FALHAS = []
+X0, Y0, PASSO, N = 350000.0, 7390000.0, 200.0, 25          # malha de 25 × 25 quadras
+LADO = PASSO * N
+
+
+def check(ok, msg):
+    print(("PASS " if ok else "FAIL ") + msg)
+    if not ok:
+        FALHAS.append(msg)
+
+
+def srs():
+    s = osr.SpatialReference()
+    s.ImportFromEPSG(31983)
+    s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    return s
+
+
+def caixa(x0, y0, x1, y1):
+    return f"POLYGON(({x0} {y0},{x1} {y0},{x1} {y1},{x0} {y1},{x0} {y0}))"
+
+
+def camada(arq, nome, tipo, campos, linhas):
+    ds = ogr.GetDriverByName("GPKG").CreateDataSource(arq)
+    lyr = ds.CreateLayer(nome, srs(), tipo)
+    for n, t in campos:
+        lyr.CreateField(ogr.FieldDefn(n, t))
+    lyr.StartTransaction()
+    for wkt, at in linhas:
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt(wkt))
+        for k, v in at.items():
+            f.SetField(k, v)
+        lyr.CreateFeature(f)
+    lyr.CommitTransaction()
+    ds = None
+    return arq
+
+
+def cidade(pasta):
+    """Malha de ruas; o canto sudeste é de terra; uma rodovia e uma via interna."""
+    vias, osm = [], 0
+    for k in range(N + 1):
+        for j in range(N):
+            a, b, c = k * PASSO, j * PASSO, (j + 1) * PASSO
+            for p, q in (((b, a), (c, a)), ((a, b), (a, c))):
+                osm += 1
+                mx, my = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+                terra = mx > 0.8 * LADO and my < 0.2 * LADO
+                vias.append((f"LINESTRING({X0 + p[0]} {Y0 + p[1]},{X0 + q[0]} {Y0 + q[1]})",
+                             {"osm_id": osm, "highway": "residential", "nome": f"Rua {k}",
+                              "mao_unica": 0, "trecho": osm,
+                              "piso": "unpaved" if terra else "asphalt" if osm % 2 else ""}))
+    for tipo in ("trunk", "service"):
+        osm += 1
+        d = 90 if tipo == "trunk" else 60
+        vias.append((f"LINESTRING({X0 + d} {Y0 + 5},{X0 + d} {Y0 + 150})",
+                     {"osm_id": osm, "highway": tipo, "nome": tipo, "mao_unica": 0, "trecho": osm,
+                      "piso": "asphalt"}))
+    campos = [("osm_id", ogr.OFTInteger64), ("highway", ogr.OFTString), ("nome", ogr.OFTString),
+              ("mao_unica", ogr.OFTInteger), ("trecho", ogr.OFTInteger), ("piso", ogr.OFTString)]
+    v = camada(os.path.join(pasta, "vias.gpkg"), "vias_osm", ogr.wkbLineString, campos, vias)
+    bairros, b = [], LADO / 5
+    for i in range(5):
+        for j in range(5):
+            nome = "Centro" if (i, j) == (2, 2) else f"Bairro {i}{j}"
+            bairros.append((caixa(X0 + i * b, Y0 + j * b, X0 + (i + 1) * b, Y0 + (j + 1) * b),
+                            {"nome": nome, "frequencia": "", "populacao": 1000, "domicilios": 400,
+                             "urbano": 1}))
+    bs = camada(os.path.join(pasta, "bairros.gpkg"), "bairros", ogr.wkbPolygon,
+                [("nome", ogr.OFTString), ("frequencia", ogr.OFTString),
+                 ("populacao", ogr.OFTInteger), ("domicilios", ogr.OFTInteger),
+                 ("urbano", ogr.OFTInteger)], bairros)
+    lim = camada(os.path.join(pasta, "limite.gpkg"), "limite", ogr.wkbPolygon, [],
+                 [(caixa(X0, Y0, X0 + LADO, Y0 + LADO), {})])
+    return v, bs, lim
+
+
+def conta_dos_circuitos():
+    """repartir_frequencias em muitos tamanhos de cidade e de equipe."""
+    slots = {5: {"trissemanal": 12, "bissemanal": 8}, 6: {"trissemanal": 12, "bissemanal": 8}}
+    ruins, faltou, casos = [], 0, 0
+    for ds in (5, 6):
+        for eq in range(1, 21):
+            for km in (5, 40, 120, 300, 700, 1500, 4000):
+                for cap in (2.0, 8.0, 17.0):
+                    casos += 1
+                    n = SZ.repartir_frequencias(km, cap, eq, ds)
+                    falta = n.pop("falta")
+                    faltou += falta
+                    usa = sum(q * {**slots[ds], "semanal": 4, "quinzenal": 2, "mensal": 1}[f]
+                              for f, q in n.items())
+                    ok = usa <= eq * ds * 4 and all(q > 0 for q in n.values()) and "diaria" not in n
+                    # cabe em cada circuito, a não ser quando nem a frequência mínima resolve
+                    ok = ok and (falta or sum(n.values()) * cap * 1.03 >= km)
+                    ok = ok and (not falta or set(n) == {"mensal"})
+                    if not ok:
+                        ruins.append((ds, eq, km, cap, n, falta))
+    check(not ruins, f"{casos} casos: ninguém faz dois circuitos no dia e o km cabe {ruins[:2]}")
+    check(0 < faltou < casos, f"avisa quando nem 1x por mês resolve ({faltou} casos)")
+    n = SZ.repartir_frequencias(900, 18.0, 10, 5, no_centro=4)
+    check(n["trissemanal"] == 4 == n["bissemanal"], f"equipes no centro escolhidas na tela: {n}")
+
+
+def agenda_ok(circuitos, ds):
+    """Nenhuma equipe com dois circuitos no mesmo dia, em quatro semanas."""
+    ocupado = Counter()
+    for c in circuitos:
+        dias = c["dias"]
+        semanas = [int(x[0]) for x in dias.replace(" e ", " ").split() if x[0].isdigit()] or [1, 2, 3, 4]
+        nomes = [d for d in SZ.ORDEM_DIAS[:ds] if d in dias.replace(",", "").split()]
+        if not nomes:
+            return False
+        for s in semanas:
+            for d in nomes:
+                ocupado[(c["veiculo"], s, d)] += 1
+    return max(ocupado.values()) == 1
+
+
+def cidade_inteira(T):
+    P = {"contrato": {"titulo": "Edital 1"}, "regras": [], "recursos": [
+        {"servico": "1.6", "lote": "1", "categoria": "pessoal", "nome": "Varredor", "diurno": 40,
+         "noturno": 0}],
+         "servicos": [{"codigo": "1.6", "sigla": "", "nome": "Varrição manual de vias",
+                       "lotes": ["1"], "frequencia": "", "unidade_medida": "km eixo"}]}
+    par = DM.padrao(P, "1.6", "1", qtds=[("Varrição manual de vias", "km eixo", 900.0)])
+    check(par["frequencia"] == "distancia" and par["lados"] == 1 and par["equipes"] == 5,
+          f"padrão do edital: por distância e km de eixo: {par}")
+    for ds, dm in ((5, 22), (6, 26)):
+        res = SZ.setorizar(P, ["1.6"], "1", T, {"1.6": dict(par, dias_semana=ds)}, rotear=ds == 5)
+        pl, cs = res["1.6"]["plano"], res["1.6"]["circuitos"]
+        quem = Counter(i for c in cs for i in c["idx"])
+        asf = {i for i, s in enumerate(T.segs)
+               if s["highway"] == "residential" and s["piso"] != "unpaved"}
+        check(set(quem) == asf and max(quem.values()) == 1,
+              f"{ds} dias: toda via asfaltada em um circuito, e só ela ({len(quem)} de {len(asf)})")
+        check("diaria" not in {c["freq"] for c in cs} and agenda_ok(cs, ds)
+              and len({c["codigo"] for c in cs}) == len(cs),
+              f"{ds} dias: sem diária, um circuito por equipe por dia, códigos únicos")
+        check({c["freq"] for c in cs for i in c["idx"]
+               if T.bairros[T.segs[i]["bairro"]]["nome"] == "Centro"} == {"trissemanal"},
+              f"{ds} dias: o Centro inteiro com 3x por semana")
+        d = defaultdict(list)
+        for c in cs:
+            for i in c["idx"]:
+                m = T.segs[i]["geom"].centroid
+                d[c["freq"]].append(math.hypot(m.x - pl["centro"][0], m.y - pl["centro"][1]))
+        ordem = [f for f in ("trissemanal", "bissemanal", "semanal", "quinzenal", "mensal") if f in d]
+        med = [sum(d[f]) / len(d[f]) for f in ordem]
+        check(med == sorted(med) and "mensal" in d,
+              f"{ds} dias: quanto mais longe, menos vezes: {[(f, round(x)) for f, x in zip(ordem, med)]}")
+        kms = [c["km"] for c in cs]
+        # cada bairro do canto (10 km) fica inteiro com o circuito de ~8 km
+        check(max(kms) < 1.5 * sum(kms) / len(kms), f"{ds} dias: circuitos parecidos: "
+              f"{min(kms):.1f} a {max(kms):.1f} km")
+        check(0.8 * 900 <= pl["km_mes_feito"] <= 1.05 * 900 and DM.dias_mes(pl["par"]) == dm,
+              f"{ds} dias: {pl['km_mes_feito']:.0f} km no mês para 900 do edital")
+        texto = next(x for x in pl["contas"] if x.startswith("Frequência"))
+        soma = Counter()
+        for c in cs:
+            soma[c["freq"]] += c["km"]
+        check(all(f"{SZ._DITO[f]}, {km:.0f} km" in texto for f, km in soma.items()),
+              f"{ds} dias: o texto da conta bate com os circuitos prontos: {texto}")
+        check(not any("a pé andam" in x for x in pl["alertas"]),
+              f"{ds} dias: aviso de circuito espalhado não vai para o documento")
+        itens = [i for b in CT._blocos_circuitos(res, {"1.6": "Varrição"}) if b["tipo"] == "lista"
+                 for i in b["itens"]]
+        check(any("÷ 40 varredores" in i for i in itens)
+              and not any("informe os" in i for i in itens),
+              f"{ds} dias: o documento traz a conta, sem lembrete interno")
+        area = sum(c["geom"].area for c in cs)
+        uniao = SZ._uniao([c["geom"] for c in cs]).area
+        check(abs(area - uniao) < 1, f"{ds} dias: polígonos sem sobreposição")
+        if ds == 5:
+            check(all({p[0] for p in c["rota"]["passos"] if p[3]} == set(c["idx"]) for c in cs),
+                  "a ordem de passagem passa por todas as ruas do circuito")
+            check(any("÷ 40 varredores" in x for x in pl["contas"])
+                  and any("sem asfalto" in x for x in pl["avisos_internos"]),
+                  "a conta por varredor e as vias que ficaram fora são explicadas")
+    muito = SZ.planejar(T, "varricao", dict(par, km_mes=20.0))
+    check(any("não" in x or "Nem" in x for x in muito["alertas"]), "km de menos: avisa")
+    fixa = SZ.planejar(T, "varricao", dict(par, frequencia="semanal", km_mes=300.0))
+    check(any("sem circuito" in x for x in fixa["alertas"]),
+          f"frequência fixa: avisa os km que ficam sem circuito {fixa['alertas']}")
+
+
+def parametros_antigos():
+    P = {"contrato": {}, "servicos": [{"codigo": "1.6", "nome": "Varrição manual de vias",
+                                       "unidade_medida": "km.eixo"}]}
+    velho = {"tipo": "varricao", "frequencia": "semanal", "diaria_em": "centro", "lados": 2,
+             "m_por_varredor": 0.0, "dias_semana": 5, "dias_mes": 26}
+    novo = DM.regra_por_distancia(velho, P, "1.6")
+    check(novo["frequencia"] == "distancia" and novo["lados"] == 1 and DM.dias_mes(novo) == 22,
+          "plano salvo com o padrão antigo passa para a regra nova")
+    check(DM.regra_por_distancia(novo, P, "1.6") is novo
+          and DM.regra_por_distancia(dict(velho, frequencia="trissemanal"), P, "1.6")["lados"] == 2,
+          "o que o usuário escolheu não muda")
+    slu = dict(P, contrato={"numero": "90005/2026"})
+    check(DM.regra_por_distancia(velho, slu, "1.6") is velho, "o contrato do SLU não muda")
+
+
+def piso_das_vias(pasta, limite):
+    vias = camada(os.path.join(pasta, "velhas.gpkg"), "vias_osm", ogr.wkbLineString,
+                  [("osm_id", ogr.OFTInteger64), ("trecho", ogr.OFTInteger)],
+                  [("LINESTRING(0 0,1 1)", {"osm_id": k, "trecho": k}) for k in (1, 2)])
+    chamadas = []
+
+    def caiu(url, dados=None):
+        raise OSError("sem internet")
+
+    def falso(url, dados=None):
+        chamadas.append(url)
+        return json.dumps({"elements": [{"type": "way", "id": 1, "tags": {"surface": "asphalt"}}]})
+
+    def campo():
+        ds = ogr.Open(vias)
+        lyr = ds.GetLayer(0)
+        if lyr.GetLayerDefn().GetFieldIndex("piso") < 0:
+            return None
+        return [f.GetField("piso") for f in lyr]
+    try:
+        BD.completar_piso(vias, limite, baixar=caiu)
+        falhou = False
+    except ConnectionError:
+        falhou = True
+    check(falhou and campo() is None, "sem internet: não grava nada e tenta de novo depois")
+    check(BD.completar_piso(vias, limite, baixar=falso) and campo() == ["asphalt", None],
+          f"base antiga ganha o piso das vias: {campo()}")
+    check(not BD.completar_piso(vias, limite, baixar=falso) and len(chamadas) == 1,
+          "não consulta de novo")
+    S = {"urbano": True}
+    check([SZ.asfaltada(dict(S, piso=x)) for x in ("asphalt", "concrete:plates", "dirt", "", "xyz")]
+          == [True, True, False, True, True]
+          and not SZ.asfaltada({"urbano": False, "piso": ""}),
+          "piso: asfalto e calçamento sim, terra não; sem informação só na área urbana")
+
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    v_, b_, l_ = cidade(tmp)
+    conta_dos_circuitos()
+    parametros_antigos()
+    piso_das_vias(tmp, l_)
+    cidade_inteira(TE.Territorio(v_, l_, None, b_))
+print(f"{len(FALHAS)} falha(s)")
+sys.exit(1 if FALHAS else 0)

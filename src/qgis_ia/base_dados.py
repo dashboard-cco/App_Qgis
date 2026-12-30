@@ -178,7 +178,8 @@ def vias_osm(pasta, limite, epsg=None, nome="vias_osm", baixar=_baixar, progress
     ds = drv.CreateDataSource(tmp)
     lyr = ds.CreateLayer("vias_osm", _srs(epsg), ogr.wkbLineString)
     for nome_c, tipo in (("osm_id", ogr.OFTInteger64), ("highway", ogr.OFTString),
-                         ("nome", ogr.OFTString), ("mao_unica", ogr.OFTInteger)):
+                         ("nome", ogr.OFTString), ("mao_unica", ogr.OFTInteger),
+                         ("piso", ogr.OFTString)):
         lyr.CreateField(ogr.FieldDefn(nome_c, tipo))
     total_m = 0.0
     lyr.StartTransaction()
@@ -230,6 +231,7 @@ def vias_osm(pasta, limite, epsg=None, nome="vias_osm", baixar=_baixar, progress
                 f.SetField("osm_id", el["id"])
                 f.SetField("highway", tags.get("highway", ""))
                 f.SetField("nome", tags.get("name", ""))
+                f.SetField("piso", tags.get("surface", ""))
                 f.SetField("mao_unica", 1 if tags.get("oneway") in ("yes", "1", "-1") else 0)
                 lyr.CreateFeature(f)
                 total_m += p.Length()
@@ -239,6 +241,48 @@ def vias_osm(pasta, limite, epsg=None, nome="vias_osm", baixar=_baixar, progress
     tr = tratar_vias(destino)
     return {"arquivo": destino, "vias": tr["trechos"], "km": tr["km"], "epsg": epsg,
             "tratamento": tr}
+
+
+def completar_piso(vias, limite, baixar=_baixar, progresso=None):
+    """Vias baixadas antes de o app guardar o piso (asfalto, terra…): pega no OpenStreetMap só
+    essa informação e grava no campo "piso". Devolve True se gravou. Se a internet falhar o
+    campo não é criado, e da próxima vez o app tenta de novo."""
+    ds = ogr.Open(vias)
+    lyr = ds.GetLayer(0)
+    defn = lyr.GetLayerDefn()
+    if defn.GetFieldIndex("piso") >= 0 or defn.GetFieldIndex("osm_id") < 0:
+        return False
+    ds = lyr = None
+    if progresso:
+        progresso("Vendo no OpenStreetMap quais vias têm asfalto…")
+    x0, x1, y0, y1 = geometria_limite(limite).GetEnvelope()
+    consulta = (f'[out:json][timeout:180];way["highway"~"^({TIPOS_VIA})$"]["surface"]'
+                f'({y0:.6f},{x0:.6f},{y1:.6f},{x1:.6f});out tags;')
+    resp = None
+    for url in OVERPASS:
+        try:
+            resp = json.loads(baixar(url, urllib.parse.urlencode({"data": consulta}).encode()))
+            break
+        except Exception:
+            continue
+    if resp is None:
+        raise ConnectionError("O OpenStreetMap (Overpass) não respondeu. Tente mais tarde.")
+    pisos = {el["id"]: (el.get("tags") or {}).get("surface", "")
+             for el in resp.get("elements", []) if el.get("type") == "way"}
+    ds = ogr.Open(vias, 1)
+    if ds is None:
+        raise OSError(f"Não consegui abrir {vias} para gravar o piso das vias.")
+    lyr = ds.GetLayer(0)
+    lyr.CreateField(ogr.FieldDefn("piso", ogr.OFTString))
+    lyr.StartTransaction()
+    for fid, osm in [(f.GetFID(), f.GetField("osm_id")) for f in lyr]:
+        if pisos.get(osm):
+            f = lyr.GetFeature(fid)
+            f.SetField("piso", pisos[osm])
+            lyr.SetFeature(f)
+    lyr.CommitTransaction()
+    ds = None
+    return True
 
 
 # ---------------------------------------------------------------------- tratamento das vias

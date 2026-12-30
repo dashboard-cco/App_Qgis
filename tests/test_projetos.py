@@ -570,7 +570,9 @@ try:
     pl1 = SZ.planejar(TT, "varricao", pv1)
     check(abs(pl1["cap_km"] - 2 * pl2["cap_km"]) < 1e-9 and abs(pl1["cap_km"] - 10.0) < 1e-9,
           f"varrição: 2 sarjetas por via = metade do km de rua ({pl2['cap_km']:.1f} km)")
-    pv = pv1                                     # o resto do teste usa km de rua
+    check(pv["frequencia"] == DMZ.POR_DISTANCIA, "varrição: frequência pela distância por padrão")
+    # o resto do teste usa km de rua e a frequência fixa (a regra por distância tem teste próprio)
+    pv = dict(pv1, frequencia="semanal")
     pc.update(velocidade_kmh=6.0, improdutivo_h=1.0)          # 38 km por circuito
     plc = SZ.planejar(TT, "coleta", pc)
     check(abs(plc["slots_usados"] - 4) < 1e-9 and plc["circuitos"] >= 4,

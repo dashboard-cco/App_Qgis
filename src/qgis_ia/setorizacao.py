@@ -13,7 +13,11 @@ Coleta (domiciliar, seletiva)
   4. A frota fecha a conta: cada veículo-turno faz 1 circuito diário, ou 2 trissemanais
      (seg/qua/sex e ter/qui/sáb), 3 bissemanais ou 6 semanais. A frota toda é usada
      (o edital veda subutilização); se faltar frota, o app avisa (ponto para o órgão).
-Varrição manual
+Varrição manual (frequência "distancia", o padrão)
+  Entram todas as vias asfaltadas. Os km são repartidos pelos varredores e o que se ajusta é
+  a frequência: 3x por semana no centro, depois 2x, 1x, a cada 15 dias e 1x por mês nos
+  lugares afastados; nenhuma via asfaltada fica sem circuito (varredura_por_distancia).
+Varrição manual com frequência fixa (SLU e quem escolher)
   km/mês ÷ dias ÷ equipes = km por equipe/dia (o tamanho do circuito). Bairros de
   varrição diária (centro) primeiro; as outras equipes fazem um circuito por dia da
   semana, com os km repartidos pelos bairros pela população (avenidas e ruas mais densas
@@ -73,10 +77,17 @@ DIAS = {
 # varrição de segunda a sexta: a A2 faz par com a A3 e fecha a semana da equipe (decisão do
 # usuário, 2026-12-29); D1 = seg a sex e A1 = um circuito por dia
 DIAS["a3a2"] = [("SQS", "seg, qua, sex"), ("TQ", "ter, qui")]
+# tipo de piso no OpenStreetMap ("surface"); sem a informação, vale a área urbana
+PISO_PAVIMENTADO = {"asphalt", "paved", "concrete", "chipseal", "paving_stones", "sett",
+                    "cobblestone", "unhewn_cobblestone", "brick", "bricks"}
+PISO_SEM_ASFALTO = {"unpaved", "ground", "dirt", "earth", "gravel", "fine_gravel", "compacted",
+                    "sand", "grass", "mud", "soil", "clay", "pebblestone", "rock"}
+VIAS_VARRIDAS = VIAS["varricao"] | {"primary_link", "secondary_link", "tertiary_link"}
+RODOVIAS = {"motorway", "motorway_link", "trunk", "trunk_link"}
 ORDEM_DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 NOME_FREQ = {"diaria": "Diária", "trissemanal": "Trissemanal (3x/semana)",
              "bissemanal": "Bissemanal (2x/semana)", "semanal": "Semanal (1x/semana)",
-             "quinzenal": "Quinzenal", "a3a2": "3x + 2x na semana (A3 + A2)"}
+             "quinzenal": "Quinzenal", "mensal": "Mensal (1x/mês)", "a3a2": "3x + 2x na semana (A3 + A2)"}
 
 tipo_servico = DM.tipo_servico
 
@@ -285,8 +296,24 @@ def _so_poligonos(g):
 
 
 # ------------------------------------------------------------------ vias de cada serviço
+def _piso(s):
+    """True = pavimentada, False = sem asfalto, None = o OpenStreetMap não diz."""
+    p = _sa(s.get("piso")).split(";")[0].split(":")[0].strip()
+    return True if p in PISO_PAVIMENTADO else False if p in PISO_SEM_ASFALTO else None
+
+
+def asfaltada(s):
+    """Via asfaltada (ou calçada). Sem a informação do piso: sim na área urbana, não na rural."""
+    p = _piso(s)
+    return bool(s.get("urbano")) if p is None else p
+
+
 def vias_do_servico(T, tipo, par):
     out = []
+    if tipo == "varricao" and par.get("frequencia") == DM.POR_DISTANCIA:
+        return [i for i, s in enumerate(T.segs) if s["highway"] in VIAS_VARRIDAS and asfaltada(s)
+                and not (T.bairros and s["bairro"] >= 0
+                         and T.bairros[s["bairro"]].get("frequencia") == "nao")]
     for i, s in enumerate(T.segs):
         if s["highway"] not in VIAS[tipo]:
             continue
@@ -353,6 +380,8 @@ def _juntar(T, grupos, need_min=JUNTAR_ABAIXO):
 def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
     """Dimensionamento: grupos (bairros) com nº de circuitos e a conta da frota."""
     par = DM.converter(par)
+    if tipo == "varricao" and par.get("frequencia") == DM.POR_DISTANCIA and T.bairros:
+        return varredura_por_distancia(T, par, idx)
     idx = vias_do_servico(T, tipo, par) if idx is None else idx
     carga = T.carga(idx)
     pop_tot = sum(carga.values()) or 1.0
@@ -375,7 +404,7 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
             slots = max(1, int(par["varredores"]))
         else:
             # o km do edital é de sarjeta: cada via tem `lados` sarjetas (2 = os dois lados)
-            cap_km = float(par["km_mes"]) / max(1, int(par["dias_mes"])) \
+            cap_km = float(par["km_mes"]) / DM.dias_mes(par) \
                 / max(1, int(par["equipes"])) / lados(par)
             slots = int(par["equipes"])
     elif tipo == "varricao_mec":
@@ -406,6 +435,10 @@ def planejar(T, tipo, par, idx=None, usa_freq_arquivo=True):
             n, freq = slots, "zona"
         else:
             freq = par.get("frequencia") or "trissemanal"
+            if freq == DM.POR_DISTANCIA:
+                freq = "semanal"
+                al.append("Sem os bairros do município não dá para baixar a frequência do centro "
+                          "para fora: todos os circuitos ficaram com 1x por semana.")
             if tipo == "varricao" and ds == 5 and freq in ("trissemanal", "bissemanal"):
                 al.append(_aviso_a3a2(freq))
                 freq = "a3a2"
@@ -627,6 +660,11 @@ def _varricao_selecionar(T, plano, grupos, cap_km, slots, ds):
         sel.append(g2)
     plano["grupos_sel"] = dia + sel
     plano["km_semanal_sem_varricao"] = sum(g["km"] for g in sem) - sum(g["km"] for g in sel)
+    if plano["km_semanal_sem_varricao"] > 1:
+        plano["alertas"].append(
+            f"{plano['km_semanal_sem_varricao']:.0f} km de vias ficaram sem circuito: o km do "
+            "edital não cobre todas nessa frequência. Com a frequência \"distancia\" todas "
+            "entram.")
     if sobra > cap_km:
         plano["alertas"].append(f"Sobram {sobra:.0f} km/semana de capacidade: todas as vias "
                                 "urbanas já cabem — dá para aumentar a frequência.")
@@ -676,6 +714,367 @@ def _crescer(T, idx, q, carga):
     return esc
 
 
+# ------------------------------------------------------------------ varrição: frequência pela distância
+def repartir_frequencias(km, cap_km, equipes, ds, no_centro=0):
+    """Quantos circuitos de cada frequência cobrem `km` de vias, com cada equipe fazendo um
+    circuito de até `cap_km` por dia: {"trissemanal", "bissemanal", "semanal", "quinzenal",
+    "mensal"} + "falta" (True se nem assim cabe). As equipes do centro fecham a
+    semana com 3x e 2x; nas outras, cada dia da semana recebe 1 circuito semanal, 2 a cada 15
+    dias ou 4 mensais, o quanto precisar para todas as vias caberem."""
+    precisa = max(1, math.ceil(km / cap_km - 0.02))
+
+    def centro(e):
+        if ds < 5:
+            return {}
+        if ds == 5:
+            return {"trissemanal": e, "bissemanal": e}      # a A2 fecha a semana com a A3
+        return {"trissemanal": 2 * (e - e // 2), "bissemanal": 3 * (e // 2)}
+
+    def resto(e):
+        colunas = (equipes - e) * ds
+        return colunas, precisa - sum(centro(e).values()) - colunas
+
+    e = min(equipes, no_centro if no_centro > 0 else max(1, round(equipes / 4)))
+    if ds < 5:
+        e = 0
+    while e > 0 and resto(e)[1] > 3 * resto(e)[0]:
+        e -= 1                                # não cabe: menos equipes no centro
+    while (no_centro <= 0 and 0 < e < equipes and resto(e)[1] < 0
+           and resto(e + 1)[1] <= 3 * resto(e + 1)[0]):
+        e += 1                                # sobra: mais equipes no centro
+    colunas, extra = resto(e)
+    falta = extra > 3 * colunas
+    extra = max(0, min(extra, 3 * colunas))
+    # cada dia de quinzenais rende 1 circuito a mais que o semanal; cada dia de mensais, 3
+    mensais = extra // 6
+    while extra - 3 * mensais + mensais > colunas:
+        mensais += 1
+    quinzenais = max(0, extra - 3 * mensais)
+    n = dict(centro(e), semanal=colunas - quinzenais - mensais, quinzenal=2 * quinzenais,
+             mensal=4 * mensais)
+    return dict({k: v for k, v in n.items() if v}, falta=falta)
+
+
+def _centro(T, idx, nome):
+    """Ponto do centro da cidade: as vias do(s) bairro(s) com esse nome; senão, a média das vias
+    ponderada pela população."""
+    palavras = [w.strip() for w in _sa(nome).split(",") if w.strip()]
+    no_centro = [i for i in idx if T.segs[i]["bairro"] >= 0 and any(
+        w in _sa(T.bairros[T.segs[i]["bairro"]]["nome"]).split() for w in palavras)]
+    carga = {i: T.segs[i]["km"] for i in no_centro} if no_centro else T.carga(idx)
+    if not sum(carga.values()):
+        carga = {i: T.segs[i]["km"] for i in idx}
+    m = {i: T.segs[i]["geom"].interpolate(0.5, normalized=True) for i in carga}
+    tot = sum(carga.values())
+    return (sum(m[i].x * v for i, v in carga.items()) / tot,
+            sum(m[i].y * v for i, v in carga.items()) / tot, bool(no_centro))
+
+
+ERRO_FAIXA = 0.35            # faixa de frequência: erro aceito sem dividir bairro (em circuitos)
+
+
+def _faixas(T, idx, ponto, alvos):
+    """Divide as vias em faixas de km `alvos`, do centro para fora, com bairros inteiros; o
+    bairro que cruza a divisa de duas faixas só é dividido se o erro passar de ERRO_FAIXA."""
+    dist = {}
+    for i in idx:
+        m = T.segs[i]["geom"].interpolate(0.5, normalized=True)
+        dist[i] = math.hypot(m.x - ponto[0], m.y - ponto[1])
+    por_b = defaultdict(list)
+    for i in idx:
+        por_b[T.segs[i]["bairro"]].append(i)
+    km_de = {b: sum(T.segs[i]["km"] for i in ii) for b, ii in por_b.items()}
+    media = {b: sum(dist[i] * T.segs[i]["km"] for i in ii) / max(km_de[b], 1e-9)
+             for b, ii in por_b.items()}
+    fila = sorted(por_b, key=media.get)
+    faixas, atual, acum, limite = [], [], 0.0, 0.0
+    pend = [(sorted(por_b[b], key=dist.get), km_de[b]) for b in fila]
+    for k, (alvo, erro) in enumerate(alvos):
+        limite += alvo
+        if k == len(alvos) - 1:
+            atual = [i for ii, _ in pend for i in ii]
+            pend = []
+        while pend:
+            ii, km = pend[0]
+            if acum + km <= limite + min(erro, km / 2):
+                atual += ii
+                acum += km
+                pend.pop(0)
+                continue
+            if limite - acum > erro:          # divide o bairro: as ruas mais perto do centro
+                parte = []
+                while ii and acum + T.segs[ii[0]]["km"] / 2 <= limite:
+                    acum += T.segs[ii[0]]["km"]
+                    parte.append(ii[0])
+                    ii = ii[1:]
+                atual += parte
+                pend[0] = (ii, sum(T.segs[i]["km"] for i in ii))
+                if not ii:
+                    pend.pop(0)
+            break
+        faixas.append(atual)
+        atual = []
+    return faixas
+
+
+JUNTO_M = 150.0              # ruas a menos que o dobro disso formam a mesma área
+AREA_PEQUENA = 0.6           # área solta com menos que isso de circuito não fica sozinha
+
+
+def _km(T, ii):
+    return sum(T.segs[i]["km"] for i in ii)
+
+
+def _areas(T, ii, km_min=0.0):
+    """As vias de uma faixa separadas em áreas soltas (ex.: norte e sul da cidade). A área com
+    menos de km_min junta com a mais próxima (a equipe é levada de uma para a outra)."""
+    import shapely
+    from shapely.strtree import STRtree
+    if not ii:
+        return []
+    partes = _partes(unary_union(shapely.buffer(
+        np.array([T.segs[i]["geom"] for i in ii], dtype=object), JUNTO_M, quad_segs=2)))
+    arv, por = STRtree(partes), defaultdict(list)
+    for i in ii:
+        por[int(arv.nearest(T.segs[i]["geom"]))].append(i)
+    areas = [[partes[k], x] for k, x in por.items()]
+    while len(areas) > 1:
+        menor = min(areas, key=lambda a: _km(T, a[1]))
+        if _km(T, menor[1]) >= km_min:
+            break
+        areas.remove(menor)
+        perto = min(areas, key=lambda a: a[0].distance(menor[0]))
+        perto[0], perto[1] = unary_union([perto[0], menor[0]]), perto[1] + menor[1]
+    return [x for _, x in areas]
+
+
+def _soltas_mudam_de_faixa(T, faixas, medio):
+    """Área solta pequena, encostada em outra faixa, passa para ela (de preferência a mais perto
+    do centro): sozinha, daria um circuito muito menor que os outros."""
+    for k in range(len(faixas) - 1, -1, -1):
+        areas = _areas(T, faixas[k])
+        if len(areas) < 2:
+            continue
+        for a in areas:
+            if _km(T, a) >= AREA_PEQUENA * medio:
+                continue
+            nos = {n for i in a for n in (T.segs[i]["u"], T.segs[i]["v"])}
+            toca = [j for j in (k - 1, k + 1) if 0 <= j < len(faixas) and any(
+                T.segs[i]["u"] in nos or T.segs[i]["v"] in nos for i in faixas[j])]
+            if toca:
+                fora = set(a)
+                faixas[k] = [i for i in faixas[k] if i not in fora]
+                faixas[toca[0]] = faixas[toca[0]] + a
+    return faixas
+
+
+def _circuitos_por_area(kms, n):
+    """Reparte n circuitos entre as áreas pelo km (Sainte-Laguë: tamanhos os mais parecidos).
+    Com mais áreas que circuitos, devolve None (as áreas ficam juntas)."""
+    if len(kms) > n:
+        return None
+    out = [1] * len(kms)
+    for _ in range(n - len(kms)):
+        k = max(range(len(kms)), key=lambda j: kms[j] / (out[j] + 0.5))
+        out[k] += 1
+    return out
+
+
+def varredura_por_distancia(T, par, idx=None):
+    """Varrição de todas as vias asfaltadas: km ÷ varredores e a frequência ajustada, de 3x por
+    semana no centro até 1x por mês longe (regra do usuário, 2026-12-29)."""
+    idx = vias_do_servico(T, "varricao", par) if idx is None else list(idx)
+    ds, dm = max(1, min(7, int(par["dias_semana"]))), DM.dias_mes(par)
+    varredores = max(1, int(par.get("varredores") or 1))
+    equipes = varredores if por_varredor(par) else max(1, int(par["equipes"]))
+    por_equipe = varredores / equipes
+    la, km_mes = lados(par), float(par.get("km_mes") or 0)
+    al, internos = [], []
+    if por_varredor(par):
+        cap = por_varredor(par) / 1000.0 / la
+    elif km_mes > 0:
+        cap = km_mes / dm / equipes / la
+    else:
+        cap = DM.SARJETA_MAX_KM / 2 * por_equipe
+        internos.append("Sem a quantidade de km por mês do edital: usei "
+                        f"{_br(DM.SARJETA_MAX_KM)} km de sarjeta por varredor por dia.")
+    km_tot = sum(T.segs[i]["km"] for i in idx)
+    carga = T.carga(idx)
+    pop = sum(carga.values()) or 1.0
+    plano = {"tipo": "varricao", "modo": DM.POR_DISTANCIA, "par": par, "cap_km": cap, "cap_t": 1.0,
+             "slots": equipes, "km_vias": km_tot, "alertas": al, "avisos_internos": internos,
+             "contas": [], "grupos": [], "idx": idx, "carga": carga, "pop": pop, "t_dia": 0.0,
+             "dias_semana": ds, "vpc": 1, "circuitos": 0, "slots_usados": 0}
+    if not idx:
+        return plano
+    n = repartir_frequencias(km_tot, cap, equipes, ds, int(par.get("equipes_centro") or 0))
+    falta = n.pop("falta")
+    freqs = list(n)
+    circ = sum(n.values())
+    medio = km_tot / circ
+    x, y, achou = _centro(T, idx, par.get("centro_em") or "centro")
+    plano["centro"] = (x, y)
+    if not achou:
+        al.append(f"Não há bairro com o nome \"{par.get('centro_em')}\": o centro ficou no meio da "
+                  "área mais povoada.")
+    faixas = _faixas(T, idx, (x, y), [(n[f] * medio, ERRO_FAIXA * medio * n[f] ** 0.5)
+                                      for f in freqs])
+    faixas = _soltas_mudam_de_faixa(T, faixas, medio)
+    grupos = []
+    for f, ii in zip(freqs, faixas):
+        if not ii:                            # cidade pequena: sobrou frequência sem rua
+            continue
+        areas = _areas(T, ii, AREA_PEQUENA * medio)
+        ns = _circuitos_por_area([_km(T, a) for a in areas], n[f])
+        grupos += [(f, a, k) for a, k in zip(areas, ns)] if ns else [(f, ii, n[f])]
+    for f, ii, k in grupos:
+        km = sum(T.segs[i]["km"] for i in ii)
+        bs = sorted({T.segs[i]["bairro"] for i in ii if T.segs[i]["bairro"] >= 0},
+                    key=lambda b: -sum(T.segs[i]["km"] for i in ii if T.segs[i]["bairro"] == b))
+        plano["grupos"].append({
+            "bairros": bs, "nomes": [T.bairros[b]["nome"] for b in bs], "idx": ii, "freq": f,
+            "km": km, "pop": sum(carga.get(i, 0) for i in ii), "t_dia": 0.0, "need": km / cap,
+            "n": k, "km_circ": km / k, "t_circ": 0.0, "t_pico": 0.0})
+    plano["circuitos"] = sum(g["n"] for g in plano["grupos"])
+    plano["slots_usados"] = equipes
+    plano["falta"] = falta
+    _contas_distancia(T, plano, plano["grupos"])
+    return plano
+
+
+def _br(x, casas=1):
+    return f"{x:,.{casas}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+VEZES_MES = {"trissemanal": 3 * 52 / 12, "bissemanal": 2 * 52 / 12, "semanal": 52 / 12,
+             "quinzenal": 2.0, "mensal": 1.0}
+_DITO = {"trissemanal": "3x por semana", "bissemanal": "2x por semana", "semanal": "1x por semana",
+         "quinzenal": "a cada 15 dias", "mensal": "1x por mês"}
+
+
+def _contas_distancia(T, plano, itens):
+    """As contas em frases: para a tela, a planilha e o texto do plano. itens: os grupos do
+    planejamento ou, depois da divisão, os circuitos prontos (o acerto da divisa entre eles
+    muda um pouco o km de cada frequência)."""
+    par, km_tot, la = plano["par"], plano["km_vias"], lados(plano["par"])
+    varredores = max(1, int(par.get("varredores") or 1))
+    por_equipe = varredores / plano["slots"]
+    plano["contas"], plano["alertas"], plano["avisos_internos"] = [], [
+        x for x in plano["alertas"] if x.startswith("Não há bairro")], [
+        x for x in plano["avisos_internos"] if x.startswith("Sem a quantidade")]
+    grupos = {}
+    for g in itens:
+        km, k = grupos.get(g["freq"], (0.0, 0))
+        grupos[g["freq"]] = (km + g["km"], k + g.get("n", 1))
+    grupos = {f: grupos[f] for f in VEZES_MES if f in grupos}
+    medio = km_tot / sum(k for _, k in grupos.values())
+    feito = sum(km * VEZES_MES[f] for f, (km, _) in grupos.items())
+    plano["km_mes_feito"] = feito
+    c = plano["contas"]
+    c.append(f"{_br(km_tot)} km de vias asfaltadas ÷ {varredores} varredores = "
+             f"{_br(km_tot / varredores)} km de rua para cada um manter.")
+    c.append(f"Cada equipe faz um circuito por dia, de {_br(medio)} km de rua em média "
+             f"({_br(medio / por_equipe)} km por varredor).")
+    c.append("Frequência do centro para fora: " + "; ".join(
+        f"{_DITO[f]}, {_br(km, 0)} km ({k} circuito{'s' if k > 1 else ''})"
+        for f, (km, k) in grupos.items()) + ".")
+    pedido = float(par.get("km_mes") or 0)
+    c.append(f"Varrição no mês: cerca de {_br(feito * la, 0)} km"
+             + (f", para {_br(pedido, 0)} km estimados no edital." if pedido else "."))
+    if plano["falta"]:
+        plano["alertas"].append(
+            f"Nem com 1x por mês nos bairros afastados as vias cabem: os circuitos ficam com "
+            f"{_br(medio)} km e a equipe faz {_br(plano['cap_km'])} km por dia.")
+    elif pedido and feito * la < 0.85 * pedido:
+        plano["alertas"].append(f"Sobra capacidade: a varrição de todas as vias asfaltadas soma "
+                                f"{_br(feito * la, 0)} km por mês e o edital estima "
+                                f"{_br(pedido, 0)} km. Dá para pôr mais equipes no centro.")
+    sarjeta = 2 * medio / por_equipe
+    if sarjeta > DM.SARJETA_MAX_KM * 1.02 and not por_varredor(par):
+        plano["avisos_internos"].append(
+            f"Cada varredor faria {_br(sarjeta)} km de sarjeta por dia (os dois lados da rua). "
+            f"Para ficar em {_br(DM.SARJETA_MAX_KM)} km seriam "
+            f"{math.ceil(varredores * sarjeta / DM.SARJETA_MAX_KM)} varredores por dia.")
+    fora = defaultdict(float)
+    for s in T.segs:
+        if s["highway"] in RODOVIAS:
+            fora["rodovia"] += s["km"]
+        elif s["highway"] not in VIAS_VARRIDAS:
+            fora["interna"] += s["km"]
+        elif not asfaltada(s):
+            fora["terra" if _piso(s) is False else "rural"] += s["km"]
+        elif _piso(s) is None:
+            fora["suposta"] += s["km"]
+    textos = [f"{_br(fora[k], 0)} km {t}" for k, t in (
+        ("terra", "sem asfalto"), ("rural", "de via rural sem informação de piso"),
+        ("rodovia", "de rodovia"),
+        ("interna", "de vias internas (condomínios, estacionamentos, acessos)")) if fora[k] >= 0.5]
+    if textos:
+        plano["avisos_internos"].append("Ficaram fora da varrição manual: " + "; ".join(textos) + ".")
+    if fora["suposta"] >= 0.5:
+        plano["avisos_internos"].append(
+            f"{_br(fora['suposta'], 0)} km de ruas da área urbana não têm o piso informado no "
+            "OpenStreetMap e foram considerados asfaltados: conferir.")
+
+
+def _perto_primeiro(circuitos, ponto):
+    return sorted(circuitos, key=lambda c: math.hypot(c["vias_geom"].centroid.x - ponto[0],
+                                                      c["vias_geom"].centroid.y - ponto[1]))
+
+
+def _vizinhos(cs, k):
+    """Lotes de k circuitos vizinhos."""
+    if len(cs) > k > 1:
+        pts = np.array([[c["vias_geom"].centroid.x, c["vias_geom"].centroid.y] for c in cs])
+        rot = bissecao(pts, np.ones(len(cs)), math.ceil(len(cs) / k))
+        cs = [cs[i] for i in np.argsort(rot, kind="stable")]
+    return [cs[j:j + k] for j in range(0, len(cs), k)]
+
+
+def _agenda_por_distancia(plano, circuitos):
+    """O que cada equipe faz: [[circuito, …]], um circuito por dia, com c["agenda"] = (sufixo do
+    código, dias). As equipes do centro fecham a semana com 3x e 2x; as outras têm, em cada dia
+    da semana, 1 circuito semanal, 2 quinzenais ou 4 mensais."""
+    ds, por_f, unidades = plano["dias_semana"], defaultdict(list), []
+    for c in _perto_primeiro([c for c in circuitos if c["idx"]], plano["centro"]):
+        por_f[c["freq"]].append(c)
+    if ds == 5:                                # a mesma equipe: 3x (seg, qua, sex) + 2x (ter, qui)
+        a3, a2 = por_f.pop("trissemanal", []), por_f.pop("bissemanal", [])
+        for k in range(max(len(a3), len(a2))):
+            unidades.append(a3[k:k + 1] + a2[k:k + 1])
+            for cs, ag in zip((a3, a2), DIAS["a3a2"]):
+                for c in cs[k:k + 1]:
+                    c["agenda"] = ag
+    for f in ("trissemanal", "bissemanal"):
+        opc = dias_da_frequencia(f, ds)
+        for lote in _vizinhos(por_f.pop(f, []), len(opc)):
+            unidades.append(lote)
+            for x, ag in zip(lote, opc):
+                x["agenda"] = ag
+    colunas = [[c] for c in por_f.pop("semanal", [])] + _vizinhos(por_f.pop("quinzenal", []), 2) \
+        + _vizinhos(por_f.pop("mensal", []), 4)
+    if not colunas:
+        return unidades
+    pts = np.array([[np.mean([c["vias_geom"].centroid.x for c in col]),
+                     np.mean([c["vias_geom"].centroid.y for c in col])] for col in colunas])
+    rot = bissecao(pts, np.ones(len(colunas)), math.ceil(len(colunas) / ds))
+    ordem = [colunas[i] for i in np.argsort(rot, kind="stable")]
+    for j in range(0, len(ordem), ds):
+        unidade = []
+        for (suf, dia), col in zip(DIAS["semanal"][:ds], ordem[j:j + ds]):
+            o = "º" if dia in ("sáb", "dom") else "ª"
+            for k, c in enumerate(col):
+                if c["freq"] == "semanal":
+                    c["agenda"] = (suf, dia)
+                elif c["freq"] == "quinzenal":
+                    c["agenda"] = (f"{suf}-Q{k + 1}", f"{k + 1}{o} e {k + 3}{o} {dia} do mês")
+                else:
+                    c["agenda"] = (f"{suf}-M{k + 1}", f"{k + 1}{o} {dia} do mês")
+                unidade.append(c)
+        unidades.append(unidade)
+    return unidades
+
+
 # ------------------------------------------------------------------ divisão + roteiro
 def dividir(T, plano):
     """Circuitos: cada grupo é dividido em n partes equilibradas (dentro dos bairros)."""
@@ -717,6 +1116,8 @@ def dividir(T, plano):
                               "freq": g["freq"], "nomes": g["nomes"], "pk": pk,
                               "km": sum(T.segs[i]["km"] for i in sel),
                               "t": sum(t_dia * carga.get(i, 0) / pop for i in sel) * pk})
+    if plano.get("modo") == DM.POR_DISTANCIA:      # bairro dividido entre duas frequências
+        refazer_poligonos(T, circuitos, areas, plano)
     contiguos(T, circuitos, areas, plano)
     _ciclo_equilibrio(T, circuitos, areas, plano)
     return circuitos
@@ -777,7 +1178,7 @@ def equilibrar(T, circuitos, plano, tol=TOL_EQUILIBRIO, max_mov=MAX_MOVIMENTOS):
         ks = [k for k in range(n) if classe[k] == f]
         alvo[f] = sum(m[k] for k in ks) / len(ks)
     livres = set()
-    if plano["tipo"] == "varricao":
+    if plano["tipo"] == "varricao" and plano.get("modo") != DM.POR_DISTANCIA:
         livres = set(plano["idx"]) - set(dono)
         for f in alvo:
             if f != "diaria":
@@ -1265,7 +1666,7 @@ def _ciclo_equilibrio(T, circuitos, areas, plano, rodadas=RODADAS_EQUILIBRIO):
     melhor = (_desvio(T, circuitos, plano), [{k: ci.get(k) for k in campos} for ci in circuitos])
     for _ in range(rodadas):
         equilibrar(T, circuitos, plano)
-        if plano.get("tipo") == "varricao":
+        if plano.get("tipo") == "varricao" and plano.get("modo") != DM.POR_DISTANCIA:
             # circuito a pé é uma seleção de ruas: o polígono segue as ruas
             refazer_poligonos(T, circuitos, areas, plano, quadras=False)
         elif not equilibrar_quadras(T, circuitos, areas, plano):
@@ -1458,6 +1859,8 @@ def codigos(p, servico, lote, plano, circuitos):
             unidades.append([c for k, c in enumerate(circuitos) if k % nm == j])
     elif tipo == "zona":
         unidades = [[c] for c in circuitos]
+    elif plano.get("modo") == DM.POR_DISTANCIA:
+        unidades = _agenda_por_distancia(plano, circuitos)
     else:
         vpc = plano.get("vpc", 1)
         por_f = defaultdict(list)
@@ -1487,7 +1890,8 @@ def codigos(p, servico, lote, plano, circuitos):
     # mais densos (centro) com o turno noturno, se houver
     dens = lambda u: sum(c["t"] for c in u) / max(1e-6, sum(c["km"] for c in u)) \
         if tipo == "coleta" else -sum(c["km"] for c in u)
-    unidades.sort(key=lambda u: (0 if u[0]["freq"] == "diaria" else 1, -dens(u)))
+    if plano.get("modo") != DM.POR_DISTANCIA:      # a agenda já vem do centro para fora
+        unidades.sort(key=lambda u: (0 if u[0]["freq"] == "diaria" else 1, -dens(u)))
     noturnos = [v for v in veic if v["turno"] == "Noturno"]
     diurnos = [v for v in veic if v["turno"] != "Noturno"]
     ordem_v = noturnos + diurnos if tipo == "coleta" else diurnos + noturnos
@@ -1508,6 +1912,10 @@ def codigos(p, servico, lote, plano, circuitos):
                 c["frequencia"] = f"{plano.get('vezes_mes', 0):.1f} vez(es)/mês"
             elif tipo == "zona":
                 c["codigo"], c["dias"], c["frequencia"] = v["identificacao"], "", "conforme demanda"
+            elif c.get("agenda"):
+                suf, c["dias"] = c["agenda"]
+                c["codigo"] = f"{v['identificacao']}-{suf}"
+                c["frequencia"] = NOME_FREQ[c["freq"]]
             else:
                 # 1 circuito por viagem: o veículo faz vpc circuitos no mesmo dia (-V1, -V2…)
                 vpc = plano.get("vpc", 1)
@@ -1553,6 +1961,8 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
             continue
         circ = dividir(T, plano)
         codigos(p, c, lote, plano, circ)
+        if plano.get("modo") == DM.POR_DISTANCIA:
+            _contas_distancia(T, plano, [ci for ci in circ if ci["idx"]])
         if rotear and tipo != "zona":
             if rede is None:
                 rede = RT.Rede(T.segs)
@@ -1583,7 +1993,9 @@ def setorizar(p, servicos, lote, T, params=None, rotear=True, progresso=None, ca
             fator = 2 if (por_varredor(plano["par"]) and lados(plano["par"]) == 2) else 1
             longe = [ci for ci in circ if ci.get("km_desloc", 0) > 0.8 * ci["km"] * fator]
             if longe:
-                plano["alertas"].append(
+                # por distância os afastados são espalhados mesmo: aviso só para quem planeja
+                onde = "avisos_internos" if plano.get("modo") == DM.POR_DISTANCIA else "alertas"
+                plano[onde].append(
                     f"{len(longe)} circuito(s) a pé andam mais sem varrer do que varrendo "
                     f"({', '.join(ci.get('codigo', '') for ci in longe[:4])}"
                     f"{'…' if len(longe) > 4 else ''}): bairros com muitas ruas sem saída ou "
@@ -1736,7 +2148,9 @@ def planilha(destino, res, nomes_servicos=None):
         ws.append([c, "Vias do serviço (km)", round(pl["km_vias"], 1)])
         ws.append([c, "Circuitos", len(r["circuitos"])])
         ws.append([c, "Veículos/equipes-turno usados", f"{pl.get('slots_usados', 0):.1f} de {pl['slots']}"])
-        for a in pl["alertas"]:
+        for lin in pl.get("contas") or []:
+            ws.append([c, "Conta", lin])
+        for a in pl["alertas"] + (pl.get("avisos_internos") or []):
             ws.append([c, "ALERTA", a])
         ws.append([])
     wc = wb.create_sheet("Circuitos")

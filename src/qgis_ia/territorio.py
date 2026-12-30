@@ -99,6 +99,7 @@ def segmentar(caminho_vias, epsg=None):
                                      "nome": at.get("nome") or "",
                                      "highway": at.get("highway") or "",
                                      "mao_unica": int(at.get("mao_unica") or 0),
+                                     "piso": at.get("piso") or "",
                                      "u": _chave(atual[0]), "v": _chave(atual[-1])})
                 atual = [cs[i]]
     # trecho repetido (duas vias do OSM que dividem um pedaço): fica um só, o com nome

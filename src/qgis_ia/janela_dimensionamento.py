@@ -22,7 +22,7 @@ except ImportError:  # testes
     import dimensionamento as DM
 
 FREQ = {"diaria": "Diária", "trissemanal": "Trissemanal", "bissemanal": "Bissemanal",
-        "semanal": "Semanal", "quinzenal": "Quinzenal", "a3a2": "3x + 2x (A3 + A2)",
+        "semanal": "Semanal", "quinzenal": "Quinzenal", "mensal": "Mensal", "a3a2": "3x + 2x (A3 + A2)",
         "rodizio": "Rodízio", "zona": "Área"}
 
 
@@ -179,7 +179,8 @@ class DialogoDimensionamento(QDialog):
                      "veículos/equipes-turno por dia).")
             if pl.get("ocupacao"):
                 h.append(f"• Cada circuito usa {pl['ocupacao']:.0%} da capacidade de um turno.")
-            for x in pl["alertas"]:
+            h += [f"• {x}" for x in pl.get("contas") or []]
+            for x in pl["alertas"] + (pl.get("avisos_internos") or []):
                 h.append(f"<span style='color:#b45f06'>⚠ {x}</span>")
         else:
             h.append("<i>Sem as vias do município ainda: a divisão aparece depois de baixar "

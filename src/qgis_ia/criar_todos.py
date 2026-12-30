@@ -1034,6 +1034,17 @@ def _baixar_base(A, planos, municipio, uf, baixar=True, baixar_fn=None, prog=Non
             aviso(ATENCAO, "falha_osm", "Não consegui baixar as vias do OpenStreetMap", str(e),
                   "Tente de novo mais tarde (o servidor do OSM às vezes fica ocupado).",
                   [x["id"] for x in precisa_osm])
+    varre = {s["codigo"] for s in p.get("servicos") or []
+             if _mod_raiz("dimensionamento").tipo_servico(s.get("nome")) == "varricao"}
+    if baixar and vias and any(varre & set(x.get("servicos") or [x["servico"]])
+                               for x in precisa_osm):
+        try:
+            kw = {"baixar": baixar_fn} if baixar_fn else {}
+            BD.completar_piso(vias["arquivo"], limite, progresso=prog, **kw)
+        except Exception as e:
+            aviso(INFO, "falha_piso", "Não consegui ver quais vias têm asfalto", str(e),
+                  "A varrição considera asfaltadas as vias da área urbana.",
+                  [x["id"] for x in precisa_osm])
     A["_vias"] = vias["arquivo"] if vias else None
     A["_limite"] = limite
     return limite, vias
@@ -1126,7 +1137,8 @@ def parametros(A, servico, lote):
     DM = _mod_raiz("dimensionamento")
     salvo = dimensionamento_salvo(A["pasta"]).get(f"{servico}|{lote}")
     if salvo:
-        return DM.dias_escolhidos(DM.converter(salvo), A["perfil"], servico)
+        salvo = DM.regra_por_distancia(DM.converter(salvo), A["perfil"], servico)
+        return DM.dias_escolhidos(salvo, A["perfil"], servico)
     if "_qtds" not in A:
         A["_qtds"] = DM.quantidades_edital(A["pasta"])
     return DM.padrao(A["perfil"], servico, lote, qtds=A["_qtds"])
@@ -1166,7 +1178,8 @@ def dimensionar(A, ids=None, municipio=None, uf=None, params=None, baixar=True, 
                 "circuitos": pl["circuitos"], "slots": pl["slots"],
                 "slots_usados": pl.get("slots_usados"), "km_vias": pl["km_vias"],
                 "cap_km": pl["cap_km"], "cap_t": pl["cap_t"], "alertas": pl["alertas"],
-                "ocupacao": pl.get("ocupacao"),
+                "ocupacao": pl.get("ocupacao"), "contas": pl.get("contas") or [],
+                "avisos_internos": pl.get("avisos_internos") or [],
                 "grupos": [{"bairros": g["nomes"], "freq": g["freq"], "n": g["n"],
                             "km": g["km"], "km_circ": g["km"] / max(1, g["n"]),
                             "t_circ": g.get("t_circ")} for g in pl["grupos"]]}
@@ -1323,7 +1336,8 @@ def _circuitos(A, pl, plano, pasta_plano, prog=None):
         out["setores"] = {c: len(r["circuitos"]) for c, r in res.items()}
         out["setores_total"] = n
         out["dimensionamento"] = SZ.resumo(res)
-        al = [f"{c}: {x}" for c, r in res.items() for x in r["plano"]["alertas"]]
+        al = [f"{c}: {x}" for c, r in res.items()
+              for x in r["plano"]["alertas"] + (r["plano"].get("avisos_internos") or [])]
         if al:
             out["aviso"] = " | ".join(al)
     except InterruptedError:
@@ -1493,8 +1507,11 @@ def _blocos_circuitos(res, nomes):
         pl, circ = r["plano"], r["circuitos"]
         par = pl["par"]
         blocos.append({"tipo": "secao", "texto": f"{c} {nomes.get(c, '')}".strip()})
-        blocos.append({"tipo": "lista", "itens": DMx.resumo_parametros(par) + [
-            f"Vias do serviço: {_f1(pl['km_vias'])} km → **{len(circ)} circuitos**."]})
+        blocos.append({"tipo": "lista", "itens": [
+            # lembrete para quem planeja não vai para o documento do órgão
+            x for x in DMx.resumo_parametros(par) if "informe os caminhões" not in x] + [
+            f"Vias do serviço: {_f1(pl['km_vias'])} km → **{len(circ)} circuitos**."]
+            + (pl.get("contas") or [])})
         if pl.get("alertas"):
             blocos.append({"tipo": "quadro", "cor": "amarelo",
                            "texto": "**Atenção:** " + " ".join(pl["alertas"])})
@@ -1504,9 +1521,10 @@ def _blocos_circuitos(res, nomes):
                     "t por coleta"]
             larg = [3.6, None, 3.2, 1.6, 1.7, 1.6, 1.6]   # km: cabe "12345,6" numa linha
         elif tipo == "varricao":
-            cols = ["Código", "Bairros", "Frequência / dias", "km de rua", "Desloc. km (a pé)",
-                    "Duplas"]
-            larg = [3.6, None, 3.2, 1.6, 2.0, 1.4]
+            # por distância, a equipe é levada de carro entre as áreas do circuito
+            cols = ["Código", "Bairros", "Frequência / dias", "km de rua", "Desloc. km"
+                    + ("" if pl.get("modo") == DMx.POR_DISTANCIA else " (a pé)"), "Duplas"]
+            larg = [3.6, None, 3.2, 1.6, 2.0, 1.7]   # "Duplas" numa linha
         else:
             cols = ["Código", "Área / vias", "Frequência", "Turno", "km", "Desloc. km"]
             larg = [3.6, None, 3.2, 1.6, 1.7, 1.6]
